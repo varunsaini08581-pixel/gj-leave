@@ -24,7 +24,7 @@
     { item: 'Grouping (idle together)', key: 'grouping', grace: 0, per: 'month' }
   ];
   var DISPUTE_WINDOW_MS = 24 * 3600000;
-  var SETTING_KEYS = { graceTable: 1, closedDays: 1, reminderHours: 1, ownerEmail: 1, managerEmail: 1, startDate: 1 };
+  var SETTING_KEYS = { graceTable: 1, closedDays: 1, reminderHours: 1, ownerEmail: 1, managerEmail: 1, startDate: 1, sundayDutyStart: 1, sundayDutyEnd: 1 };
 
   function owner(actor) { if (actor.role !== 'owner') H.fail('FORBIDDEN', 'Only the owner can do this.'); }
   function boss(actor) { if (actor.role === 'staff') H.fail('FORBIDDEN', 'Only Aakash or Varun.'); }
@@ -118,6 +118,36 @@
       H.notify(ctx, v.personId, 'dispute', 'Dispute ' + state, String(note).trim(), id);
       H.audit(ctx, actor.id, 'violation.dispute-' + state, id);
       return { id: id, disputeState: state };
+    });
+  }
+
+  /**
+   * Owner, 22 Nov 2026: Varun can remove ANY violation directly (a mistake, a test, a trial day), and put a removed one
+   * back. Nothing is deleted; a removed one never comes back by itself, also when the day is counted again.
+   */
+  function removeViolation(ctx, actor, id, note) {
+    return ctx.env.withLock(function () {
+      owner(actor);
+      var v = H.find(ctx, 'Violations', id);
+      if (!v || v.disputeState === 'removed') H.fail('NOT_FOUND', 'This violation is not active.');
+      need(note, 'Write why it is removed.');
+      ctx.db.update('Violations', id, { disputeState: 'removed', disputeDecidedBy: actor.id, disputeDecidedAt: ctx.now, note: (v.note ? v.note + ' | ' : '') + 'Removed by Varun: ' + String(note).trim() });
+      H.notify(ctx, v.personId, 'dispute', 'Violation removed', H.ruleLabel(v.rule) + ' (' + H.niceDates([v.date]) + '): ' + String(note).trim(), id);
+      H.audit(ctx, actor.id, 'violation.remove', id, { note: String(note).trim() });
+      return { id: id };
+    });
+  }
+  function restoreViolation(ctx, actor, id, note) {
+    return ctx.env.withLock(function () {
+      owner(actor);
+      var v = H.find(ctx, 'Violations', id);
+      if (!v || v.disputeState !== 'removed') H.fail('NOT_FOUND', 'This violation is not removed.');
+      need(note, 'Write why it is put back.');
+      var clean = String(v.note || '').replace(/( \| )?(Removed by Varun|Dispute removed): [^|]*/g, '');
+      ctx.db.update('Violations', id, { disputeState: '', disputeDecidedBy: '', disputeDecidedAt: '', note: (clean ? clean + ' | ' : '') + 'Put back by Varun: ' + String(note).trim() });
+      H.notify(ctx, v.personId, 'violation', 'Violation put back', H.ruleLabel(v.rule) + ' (' + H.niceDates([v.date]) + '): ' + String(note).trim(), id);
+      H.audit(ctx, actor.id, 'violation.restore', id, { note: String(note).trim() });
+      return { id: id };
     });
   }
 
@@ -384,6 +414,11 @@
       if (key === 'startDate' && !Cal.isDate(value)) H.fail('BLOCKED', 'Pick the start date.');
       var changedDays = [];
       if (key === 'closedDays') { var was = H.closedSet(ctx); changedDays = value.filter(function (d) { return !was[d]; }).concat(Object.keys(was).filter(function (d) { return value.indexOf(d) === -1; })); }
+      if (key === 'sundayDutyStart' || key === 'sundayDutyEnd') {
+        if (!Cal.isTime(value)) H.fail('BLOCKED', 'Write the time as HH:MM.');
+        var other = H.settingValue(ctx, key === 'sundayDutyStart' ? 'sundayDutyEnd' : 'sundayDutyStart') || (key === 'sundayDutyStart' ? '17:00' : '12:00');
+        if (key === 'sundayDutyStart' ? value >= other : value <= other) H.fail('BLOCKED', 'The Sunday end must be after the start.');
+      }
       if (key === 'graceTable') {
         if (!(Array.isArray(value) && value.length && value.length <= 40 && value.every(function (g) {
           return g && typeof g === 'object' && typeof g.item === 'string' && g.item.trim() && typeof g.key === 'string' && /^[a-z0-9-]{1,40}$/.test(g.key) && (g.per === 'month' || g.per === 'quarter');
@@ -433,7 +468,7 @@
     };
   }
 
-  var api = { DEFAULT_GRACE: DEFAULT_GRACE, graceTable: graceTable, recordIncident: recordIncident, disputeViolation: disputeViolation, decideDispute: decideDispute,
+  var api = { DEFAULT_GRACE: DEFAULT_GRACE, graceTable: graceTable, recordIncident: recordIncident, disputeViolation: disputeViolation, decideDispute: decideDispute, removeViolation: removeViolation, restoreViolation: restoreViolation,
     editLeave: editLeave, overrideLeave: overrideLeave, savePerson: savePerson, setPay: setPay, saveRule: saveRule, saveRestriction: saveRestriction,
     setSetting: setSetting, setShopPoint: setShopPoint, getSettings: getSettings };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

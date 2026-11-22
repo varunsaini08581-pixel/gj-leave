@@ -1149,6 +1149,19 @@
   }
   var MAX_EDITS = 10;
   function hhmmToMin(t) { var a = t.split(':'); return +a[0] * 60 + +a[1]; }
+  /**
+   * The duty hours of one person on one date. Owner, 22 Nov 2026: on Sundays everybody works 12:00 to 17:00
+   * (Settings sundayDutyStart / sundayDutyEnd); on other days the person's own hours as they were on that date.
+   */
+  var SUNDAY_DEFAULT = { start: '12:00', end: '17:00' };
+  function dutyOn(ctx, person, date) {
+    if (Cal.isDate(date) && Cal.weekday(date) === 0) {
+      var s = settingValue(ctx, 'sundayDutyStart'), e = settingValue(ctx, 'sundayDutyEnd');
+      return { start: Cal.isTime(s) ? s : SUNDAY_DEFAULT.start, end: Cal.isTime(e) ? e : SUNDAY_DEFAULT.end };
+    }
+    var then = Cal.isDate(date) ? Cal.asOn(person, date) : person;
+    return { start: Cal.isTime(then.dutyStart) ? then.dutyStart : person.dutyStart, end: Cal.isTime(then.dutyEnd) ? then.dutyEnd : person.dutyEnd };
+  }
   function settingValue(ctx, key) { var s = ctx.db.rows('Settings').filter(function (x) { return x.key === key; })[0]; return s ? s.value : ''; }
   /** Shop-closed days (Settings). A leave on a closed day uses no quota. */
   function closedSet(ctx) {
@@ -1408,7 +1421,7 @@
     });
     if (input.kind !== 'full' && input.kind !== 'half') problems.push('Choose full day or half day.');
     if (input.kind === 'half' && (dates.length !== 1 || !Cal.isTime(input.halfStart))) problems.push('A half day is one date with a start time.');
-    else if (input.kind === 'half' && (hhmmToMin(input.halfStart) < hhmmToMin(person.dutyStart) || hhmmToMin(input.halfStart) + HALF_DAY_MINUTES > hhmmToMin(person.dutyEnd)))
+    else if (input.kind === 'half' && (hhmmToMin(input.halfStart) < hhmmToMin(dutyOn(ctx, person, input.dates[0]).start) || hhmmToMin(input.halfStart) + HALF_DAY_MINUTES > hhmmToMin(dutyOn(ctx, person, input.dates[0]).end)))
       problems.push('The half day (4 h 30 min) must be inside your duty hours.');
     if (REASONS.indexOf(input.reasonCode) === -1) problems.push('Choose a reason.');
     if (typeof input.reasonText !== 'string' || !input.reasonText.trim()) problems.push('Write the reason.');
@@ -1428,7 +1441,7 @@
     // The first LEAVE day: the person's own roster Sunday or a shop-closed day at the front of the request is not it.
     var shut = closedSet(ctx);
     var firstDay = dates.filter(function (d) { return !Cal.isRosterOff(person, d) && !shut[d]; })[0] || dates[0];
-    var dutyStartAt = toMs(firstDay, person.dutyStart);
+    var dutyStartAt = toMs(firstDay, dutyOn(ctx, person, firstDay).start);
     var submittedAt = (opts && opts.at) || ctx.now;
     var noticeHours = (dutyStartAt - submittedAt) / 3600000;
     var type = Leave.noticeType(submittedAt, dutyStartAt);
@@ -1478,7 +1491,7 @@
     if (penaltyEmergency) warnings.push('This is emergency no. ' + emergencyNo + ' this month: 1 violation, and it is not a free leave.');
     if (restr.violations) warnings.push(restr.hits[0].message);
     if (worst.daysAboveQuota > 0 && !person.noQuota) warnings.push('Above the 5 free leaves ' + (worst === quota ? 'this month' : 'in the second month') + ' by ' + worst.daysAboveQuota + '.');
-    if (input.kind === 'half' && hhmmToMin(input.halfStart) > hhmmToMin(person.dutyStart) && hhmmToMin(input.halfStart) + HALF_DAY_MINUTES < hhmmToMin(person.dutyEnd))
+    if (input.kind === 'half' && hhmmToMin(input.halfStart) > hhmmToMin(dutyOn(ctx, person, input.dates[0]).start) && hhmmToMin(input.halfStart) + HALF_DAY_MINUTES < hhmmToMin(dutyOn(ctx, person, input.dates[0]).end))
       warnings.push('This half day is in the middle of your shift. Do not check out when you leave: come back after it and check out at the end of duty. If you check out when it starts, the time after it counts as leaving early.');
     if (clash.ok) {
       // A request that is still waiting blocks no one, but the applicant is told: the first one approved holds the slot.
@@ -1536,7 +1549,7 @@
   }
 
   function plainNote(note) { return String(note || '').replace(/( \| )?(No longer applies|Applies again|Recalculated after a correction|Applies again after a correction)/g, ''); }
-  function removedByVarun(v) { return v.disputeState === 'removed' && /Dispute removed:/.test(v.note || ''); }
+  function removedByVarun(v) { return v.disputeState === 'removed' && /Dispute removed:|Removed by Varun:/.test(v.note || ''); }
   /** A violation that no longer applies is marked removed (never deleted); the person and the owner are told. */
   function withdrawRow(ctx, v, why) {
     var note = plainNote(v.note);
@@ -1684,7 +1697,7 @@
     return ctx.db.rows('Punches').some(function (x) { return x.personId === personId && x.date === date && x.kind === 'in'; });
   }
   /** Has this working day ended for the person (server time)? */
-  function dayOver(ctx, person, date) { return ctx.now >= toMs(date, person.dutyEnd); }
+  function dayOver(ctx, person, date) { return ctx.now >= toMs(date, dutyOn(ctx, person, date).end); }
 
   /** Called whenever a request becomes Approved or Recorded. */
   function onGranted(ctx, r) {
@@ -1853,7 +1866,7 @@
         return { id: id, status: 'Cancelled' };
       }
       var person = find(ctx, 'People', r.personId);
-      var started = ctx.now >= toMs(r.dates[0], r.kind === 'half' ? r.halfStart : person.dutyStart);
+      var started = ctx.now >= toMs(r.dates[0], r.kind === 'half' ? r.halfStart : dutyOn(ctx, person, r.dates[0]).start);
       var isBoss = actor.role !== 'staff';
       if (actor.id !== r.personId && !isBoss) fail('FORBIDDEN', 'You can cancel only your own request.');
       if (started && !isBoss) fail('FORBIDDEN', 'This leave has started. Ask Aakash or Varun.');
@@ -1864,7 +1877,7 @@
       var now = today(ctx);
       var gone = started && GRANTED[r.status] ? r.dates.filter(function (d) {
         if (hasCheckIn(ctx, r.personId, d)) return false;
-        return d < now || (d === now && ctx.now >= toMs(d, person.dutyStart));
+        return d < now || (d === now && ctx.now >= toMs(d, dutyOn(ctx, person, d).start));
       }) : [];
       // Ended on its last day: the days before today were taken and stay; today is given back (the person is coming in).
       if (gone.length === r.dates.length && r.dates.length > 1 && r.dates.indexOf(now) !== -1) gone = gone.filter(function (d) { return d < now; });
@@ -1896,7 +1909,7 @@
 
   var api = { REASONS: REASONS, setPin: setPin, login: login, decideDevice: decideDevice, authenticate: authenticate,
     signOut: signOut, previewLeave: previewLeave, submitLeave: submitLeave, decideLeave: decideLeave, cancelLeave: cancelLeave, toMs: toMs,
-    _: { requestLimit: requestLimit, sentOnDay: sentOnDay, withdrawRow: withdrawRow, reviveRow: reviveRow, removedByVarun: removedByVarun, restrictions: restrictions, rules: rules, syncLeaveViolations: syncLeaveViolations, hist: addHistory, MAX_EDITS: MAX_EDITS, toldWithdrawn: toldWithdrawn, addDays: Cal.addDays, deciders: deciders, isEmergency: isEmergency, renumberEmergencies: renumberEmergencies, niceDates: niceDates, hooks: hooks, lockedMonths: lockedMonths, assertOpen: assertOpen, stamp: stamp, fail: fail, failKeep: failKeep, closedSet: closedSet, autoDays: autoDays, markAbsent: markAbsent, hasCheckIn: hasCheckIn, dayOver: dayOver,
+    _: { dutyOn: dutyOn, requestLimit: requestLimit, sentOnDay: sentOnDay, withdrawRow: withdrawRow, reviveRow: reviveRow, removedByVarun: removedByVarun, restrictions: restrictions, rules: rules, syncLeaveViolations: syncLeaveViolations, hist: addHistory, MAX_EDITS: MAX_EDITS, toldWithdrawn: toldWithdrawn, addDays: Cal.addDays, deciders: deciders, isEmergency: isEmergency, renumberEmergencies: renumberEmergencies, niceDates: niceDates, hooks: hooks, lockedMonths: lockedMonths, assertOpen: assertOpen, stamp: stamp, fail: fail, failKeep: failKeep, closedSet: closedSet, autoDays: autoDays, markAbsent: markAbsent, hasCheckIn: hasCheckIn, dayOver: dayOver,
       withdrawViolations: withdrawViolations, GRANTED: GRANTED, ABSENT: ABSENT, HALF_DAY_MINUTES: HALF_DAY_MINUTES, settingValue: settingValue, hhmmToMin: hhmmToMin, find: find, audit: audit, notify: notify, byRole: byRole, today: today, peopleMap: peopleMap, rules: rules,
       approvedAway: approvedAway, liveLeaves: liveLeaves, IST_OFFSET_MS: IST_OFFSET_MS,
       evaluate: evaluate, onGranted: onGranted, ruleLabel: ruleLabel, STATUS_FOR: STATUS_FOR, OPEN: OPEN } };
@@ -1936,8 +1949,8 @@
 
   /** Expected start and end of work today, moved by an approved half day at either end. */
   function expectedDay(ctx, person, date) {
-    var then = Cal.asOn(person, date); // the duty hours the person had on that day, not the ones Settings show today
-    var start = hhmmToMin(Cal.isTime(then.dutyStart) ? then.dutyStart : person.dutyStart), end = hhmmToMin(Cal.isTime(then.dutyEnd) ? then.dutyEnd : person.dutyEnd);
+    var hours = H.dutyOn(ctx, person, date); // the hours of THAT day: Sunday hours on a Sunday, else the person's hours then
+    var start = hhmmToMin(hours.start), end = hhmmToMin(hours.end);
     var lv = grantedLeaveOn(ctx, person.id, date);
     var win = null;
     if (lv && lv.kind === 'half' && lv.halfStart) {
@@ -2251,6 +2264,28 @@
       H.audit(ctx, actor.id, 'punch.undo-out', out.id, { personId: a.personId, date: date, reason: a.reason });
       H.notify(ctx, a.personId, 'decision', 'Check-out taken back', niceDay(date) + ': you are checked in again. Check out when you leave.', out.id);
       return { id: out.id };
+    });
+  }
+
+  /**
+   * Aakash or Varun takes back a check-in tapped by mistake (wrong person, wrong day, a test). The check-out of that
+   * day goes with it; nothing is deleted (the punches are marked void) and the day is counted again.
+   */
+  function undoCheckIn(ctx, actor, a) {
+    return ctx.env.withLock(function () {
+      boss(actor);
+      var date = a.date || H.today(ctx);
+      if (!Cal.isDate(date) || date > H.today(ctx)) H.fail('BLOCKED', 'Pick the date.');
+      H.assertOpen(ctx, date);
+      if (!String(a.reason || '').trim()) H.fail('REASON', 'Write why the check-in is taken back.');
+      var pin = punchesToday(ctx, a.personId, date, 'in')[0];
+      if (!pin) H.fail('NOT_FOUND', 'There is no check-in on that day.');
+      ctx.db.update('Punches', pin.id, { kind: 'in-void' });
+      punchesToday(ctx, a.personId, date, 'out').forEach(function (p) { ctx.db.update('Punches', p.id, { kind: 'out-void' }); });
+      recountDay(ctx, a.personId, date);
+      H.audit(ctx, actor.id, 'punch.undo-in', pin.id, { personId: a.personId, date: date, reason: String(a.reason).trim() });
+      H.notify(ctx, a.personId, 'decision', 'Check-in taken back', niceDay(date) + ': your check-in was taken back by ' + actor.name + '. ' + String(a.reason).trim(), pin.id);
+      return { id: pin.id };
     });
   }
 
@@ -2738,7 +2773,7 @@
   }
 
   var api = { requestShort: requestShort, decideShort: decideShort, checkIn: checkIn, checkOut: checkOut, goingOut: goingOut, decideOuting: decideOuting,
-    imBack: imBack, confirmBack: confirmBack, manualCheckOut: manualCheckOut, undoCheckOut: undoCheckOut, cancelShort: cancelShort, keepAbsent: keepAbsent, expectedDay: expectedDay, uncovered: uncovered, decideDress: decideDress, manualCheckIn: manualCheckIn, effectOf: effectOf, hints: hints, dressIssues: dressIssues, remindBack: remindBack, myMonth: myMonth, liveMonth: liveMonth, endOfDay: endOfDay, excuseAbsence: excuseAbsence,
+    imBack: imBack, confirmBack: confirmBack, manualCheckOut: manualCheckOut, undoCheckOut: undoCheckOut, undoCheckIn: undoCheckIn, cancelShort: cancelShort, keepAbsent: keepAbsent, expectedDay: expectedDay, uncovered: uncovered, decideDress: decideDress, manualCheckIn: manualCheckIn, effectOf: effectOf, hints: hints, dressIssues: dressIssues, remindBack: remindBack, myMonth: myMonth, liveMonth: liveMonth, endOfDay: endOfDay, excuseAbsence: excuseAbsence,
     syncViolations: syncViolations };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GJAttendance = api;
@@ -2771,7 +2806,7 @@
     { item: 'Grouping (idle together)', key: 'grouping', grace: 0, per: 'month' }
   ];
   var DISPUTE_WINDOW_MS = 24 * 3600000;
-  var SETTING_KEYS = { graceTable: 1, closedDays: 1, reminderHours: 1, ownerEmail: 1, managerEmail: 1, startDate: 1 };
+  var SETTING_KEYS = { graceTable: 1, closedDays: 1, reminderHours: 1, ownerEmail: 1, managerEmail: 1, startDate: 1, sundayDutyStart: 1, sundayDutyEnd: 1 };
 
   function owner(actor) { if (actor.role !== 'owner') H.fail('FORBIDDEN', 'Only the owner can do this.'); }
   function boss(actor) { if (actor.role === 'staff') H.fail('FORBIDDEN', 'Only Aakash or Varun.'); }
@@ -2865,6 +2900,36 @@
       H.notify(ctx, v.personId, 'dispute', 'Dispute ' + state, String(note).trim(), id);
       H.audit(ctx, actor.id, 'violation.dispute-' + state, id);
       return { id: id, disputeState: state };
+    });
+  }
+
+  /**
+   * Owner, 22 Nov 2026: Varun can remove ANY violation directly (a mistake, a test, a trial day), and put a removed one
+   * back. Nothing is deleted; a removed one never comes back by itself, also when the day is counted again.
+   */
+  function removeViolation(ctx, actor, id, note) {
+    return ctx.env.withLock(function () {
+      owner(actor);
+      var v = H.find(ctx, 'Violations', id);
+      if (!v || v.disputeState === 'removed') H.fail('NOT_FOUND', 'This violation is not active.');
+      need(note, 'Write why it is removed.');
+      ctx.db.update('Violations', id, { disputeState: 'removed', disputeDecidedBy: actor.id, disputeDecidedAt: ctx.now, note: (v.note ? v.note + ' | ' : '') + 'Removed by Varun: ' + String(note).trim() });
+      H.notify(ctx, v.personId, 'dispute', 'Violation removed', H.ruleLabel(v.rule) + ' (' + H.niceDates([v.date]) + '): ' + String(note).trim(), id);
+      H.audit(ctx, actor.id, 'violation.remove', id, { note: String(note).trim() });
+      return { id: id };
+    });
+  }
+  function restoreViolation(ctx, actor, id, note) {
+    return ctx.env.withLock(function () {
+      owner(actor);
+      var v = H.find(ctx, 'Violations', id);
+      if (!v || v.disputeState !== 'removed') H.fail('NOT_FOUND', 'This violation is not removed.');
+      need(note, 'Write why it is put back.');
+      var clean = String(v.note || '').replace(/( \| )?(Removed by Varun|Dispute removed): [^|]*/g, '');
+      ctx.db.update('Violations', id, { disputeState: '', disputeDecidedBy: '', disputeDecidedAt: '', note: (clean ? clean + ' | ' : '') + 'Put back by Varun: ' + String(note).trim() });
+      H.notify(ctx, v.personId, 'violation', 'Violation put back', H.ruleLabel(v.rule) + ' (' + H.niceDates([v.date]) + '): ' + String(note).trim(), id);
+      H.audit(ctx, actor.id, 'violation.restore', id, { note: String(note).trim() });
+      return { id: id };
     });
   }
 
@@ -3131,6 +3196,11 @@
       if (key === 'startDate' && !Cal.isDate(value)) H.fail('BLOCKED', 'Pick the start date.');
       var changedDays = [];
       if (key === 'closedDays') { var was = H.closedSet(ctx); changedDays = value.filter(function (d) { return !was[d]; }).concat(Object.keys(was).filter(function (d) { return value.indexOf(d) === -1; })); }
+      if (key === 'sundayDutyStart' || key === 'sundayDutyEnd') {
+        if (!Cal.isTime(value)) H.fail('BLOCKED', 'Write the time as HH:MM.');
+        var other = H.settingValue(ctx, key === 'sundayDutyStart' ? 'sundayDutyEnd' : 'sundayDutyStart') || (key === 'sundayDutyStart' ? '17:00' : '12:00');
+        if (key === 'sundayDutyStart' ? value >= other : value <= other) H.fail('BLOCKED', 'The Sunday end must be after the start.');
+      }
       if (key === 'graceTable') {
         if (!(Array.isArray(value) && value.length && value.length <= 40 && value.every(function (g) {
           return g && typeof g === 'object' && typeof g.item === 'string' && g.item.trim() && typeof g.key === 'string' && /^[a-z0-9-]{1,40}$/.test(g.key) && (g.per === 'month' || g.per === 'quarter');
@@ -3180,7 +3250,7 @@
     };
   }
 
-  var api = { DEFAULT_GRACE: DEFAULT_GRACE, graceTable: graceTable, recordIncident: recordIncident, disputeViolation: disputeViolation, decideDispute: decideDispute,
+  var api = { DEFAULT_GRACE: DEFAULT_GRACE, graceTable: graceTable, recordIncident: recordIncident, disputeViolation: disputeViolation, decideDispute: decideDispute, removeViolation: removeViolation, restoreViolation: restoreViolation,
     editLeave: editLeave, overrideLeave: overrideLeave, savePerson: savePerson, setPay: setPay, saveRule: saveRule, saveRestriction: saveRestriction,
     setSetting: setSetting, setShopPoint: setShopPoint, getSettings: getSettings };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -3218,7 +3288,7 @@
       var day = Att.expectedDay(ctx, p, date), start = day.start;
       var state = Cal.isRosterOff(p, date) ? 'Roster off' : leave && leave.kind === 'full' ? (leave.route === 'system' ? 'Absent' : 'On leave') : pout ? 'Checked out' : outing ? 'Out right now'
         : pin ? 'In' : now > start + 10 ? 'Not in yet – late' : 'Not in yet';
-      return { id: p.id, name: p.name, group: p.group, state: state, dutyStart: p.dutyStart, dueAt: start, checkInAt: pin ? pin.at : '', checkOutAt: pout ? pout.at : '',
+      return { id: p.id, name: p.name, group: p.group, state: state, dutyStart: H.dutyOn(ctx, p, date).start, dueAt: start, checkInAt: pin ? pin.at : '', checkOutAt: pout ? pout.at : '',
         lateMinutes: Cal.isRosterOff(p, date) || H.closedSet(ctx)[date] || (leave && leave.kind === 'full') ? 0 : pin ? Att.uncovered(start, istMin(pin.at), day.win) : (state.indexOf('late') !== -1 ? now - start : 0), photoId: pin ? pin.photoId : '', flag: pin ? pin.flag : '',
         halfDay: leave && leave.kind === 'half' ? leave.halfStart : '', outSince: outing ? outing.approvedAt : '' };
     }) };
@@ -3659,7 +3729,7 @@
       // Live preview for late / early / going out, shown before the request is sent.
       var me = ctx.db.rows('People').filter(function (x) { return x.id === actor.id; })[0], minutes = +a.minutes;
       if (a.kind !== 'out' && /^\d{2}:\d{2}$/.test(a.time || '')) {
-        var t = +a.time.slice(0, 2) * 60 + +a.time.slice(3), s = +me.dutyStart.slice(0, 2) * 60 + +me.dutyStart.slice(3), e = +me.dutyEnd.slice(0, 2) * 60 + +me.dutyEnd.slice(3);
+        var hrs = Core._.dutyOn(ctx, me, a.date), t = +a.time.slice(0, 2) * 60 + +a.time.slice(3), s = +hrs.start.slice(0, 2) * 60 + +hrs.start.slice(3), e = +hrs.end.slice(0, 2) * 60 + +hrs.end.slice(3);
         minutes = a.kind === 'late' ? t - s : e - t;
       }
       if (!(minutes > 0)) return { counted: 0, lines: [] };
@@ -3766,6 +3836,18 @@
     },
     disputeViolation: function (ctx, actor, a) { return Admin.disputeViolation(ctx, actor, a.id, a.text); },
     decideDispute: function (ctx, actor, a) { return Admin.decideDispute(ctx, actor, a.id, !!a.uphold, a.note); },
+    removeViolation: function (ctx, actor, a) { return Admin.removeViolation(ctx, actor, a.id, a.note); },
+    restoreViolation: function (ctx, actor, a) { return Admin.restoreViolation(ctx, actor, a.id, a.note); },
+    undoCheckIn: function (ctx, actor, a) { return Att.undoCheckIn(ctx, actor, a); },
+    /** Owner: every violation of a month, active and removed, to remove or put back. */
+    violations: function (ctx, actor, a) {
+      if (actor.role !== 'owner') Core._.fail('FORBIDDEN', 'Only the owner can see this.');
+      var month = a && /^\d{4}-\d{2}$/.test(a.month) ? a.month : Core._.today(ctx).slice(0, 7), names = {};
+      ctx.db.rows('People').forEach(function (p) { names[p.id] = p.name; });
+      return ctx.db.rows('Violations').filter(function (v) { return String(v.date).slice(0, 7) === month; })
+        .sort(function (x, y) { return x.date < y.date ? 1 : x.date > y.date ? -1 : 0; })
+        .map(function (v) { return { id: v.id, name: names[v.personId] || v.personId, date: v.date, rule: v.rule, note: v.note || '', removed: v.disputeState === 'removed', state: v.disputeState || '' }; });
+    },
     disputes: function (ctx, actor) {
       if (actor.role !== 'owner') throw err('FORBIDDEN', 'Only the owner.');
       var names = nameMap(ctx);
@@ -3810,7 +3892,7 @@
   function err(code, message) { var e = new Error(message); e.code = code; return e; }
 
   // Actions that only read. Everything else changes data and runs, from start to end, inside the server lock.
-  var READ_ONLY = { me: 1, previewLeave: 1, myLeaves: 1, pending: 1, effect: 1, photo: 1, myMonth: 1, today: 1, approvals: 1, incidentItems: 1,
+  var READ_ONLY = { violations: 1, me: 1, previewLeave: 1, myLeaves: 1, pending: 1, effect: 1, photo: 1, myMonth: 1, today: 1, approvals: 1, incidentItems: 1,
     disputes: 1, staffLeaves: 1, getSettings: 1, restrictions: 1, board: 1, todayAtGJ: 1, calendar: 1, myRestrictions: 1, monthReport: 1, devices: 1, notifications: 1 };
   var JPEG = /^data:image\/jpeg;base64,[A-Za-z0-9+\/]+=*$/;
   var TEXT_ARGS = ['reason', 'note', 'text', 'reasonText', 'overrideReason', 'label', 'deviceLabel', 'reasonCode', 'email', 'phone', 'halfStart', 'photoId', 'name', 'group',
@@ -4031,6 +4113,23 @@ function gjCtx_() {
   var ctx = { db: GJStore.open(gjCachedGrid_(), { buffer: true }), now: Date.now(), env: gjEnv_() }; // server time only
   gjDb_ = ctx.db;
   return ctx;
+}
+
+/**
+ * Run from the editor after a rule change that should apply to days already passed (for example the Sunday hours):
+ * every person's every day from startDate to today is counted again (locked months are never touched). Safe to run again.
+ */
+function recountAllDays() {
+  var lock = LockService.getScriptLock(); lock.waitLock(25000);
+  try {
+    var ctx = gjCtx_(), H = GJCore._, n = 0;
+    var start = H.settingValue(ctx, 'startDate') || H.today(ctx), today = H.today(ctx);
+    ctx.db.rows('People').forEach(function (p) {
+      for (var d = start; d <= today; d = GJCalendar.addDays(d, 1)) { if (H.hooks.recountDay) { H.hooks.recountDay(ctx, p.id, d); n++; } }
+    });
+    ctx.db.flush();
+    Logger.log('Counted again: ' + n + ' person-days from ' + start + ' to ' + today + '.');
+  } finally { lock.releaseLock(); }
 }
 
 /** Run once from the editor after pasting the code. Safe to run again. */

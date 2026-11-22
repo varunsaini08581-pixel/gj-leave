@@ -121,6 +121,23 @@ function gjCtx_() {
   return ctx;
 }
 
+/**
+ * Run from the editor after a rule change that should apply to days already passed (for example the Sunday hours):
+ * every person's every day from startDate to today is counted again (locked months are never touched). Safe to run again.
+ */
+function recountAllDays() {
+  var lock = LockService.getScriptLock(); lock.waitLock(25000);
+  try {
+    var ctx = gjCtx_(), H = GJCore._, n = 0;
+    var start = H.settingValue(ctx, 'startDate') || H.today(ctx), today = H.today(ctx);
+    ctx.db.rows('People').forEach(function (p) {
+      for (var d = start; d <= today; d = GJCalendar.addDays(d, 1)) { if (H.hooks.recountDay) { H.hooks.recountDay(ctx, p.id, d); n++; } }
+    });
+    ctx.db.flush();
+    Logger.log('Counted again: ' + n + ' person-days from ' + start + ' to ' + today + '.');
+  } finally { lock.releaseLock(); }
+}
+
 /** Run once from the editor after pasting the code. Safe to run again. */
 function setupOrUpgrade() {
   var lock = LockService.getScriptLock();

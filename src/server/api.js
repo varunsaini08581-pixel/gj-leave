@@ -74,7 +74,7 @@
       // Live preview for late / early / going out, shown before the request is sent.
       var me = ctx.db.rows('People').filter(function (x) { return x.id === actor.id; })[0], minutes = +a.minutes;
       if (a.kind !== 'out' && /^\d{2}:\d{2}$/.test(a.time || '')) {
-        var t = +a.time.slice(0, 2) * 60 + +a.time.slice(3), s = +me.dutyStart.slice(0, 2) * 60 + +me.dutyStart.slice(3), e = +me.dutyEnd.slice(0, 2) * 60 + +me.dutyEnd.slice(3);
+        var hrs = Core._.dutyOn(ctx, me, a.date), t = +a.time.slice(0, 2) * 60 + +a.time.slice(3), s = +hrs.start.slice(0, 2) * 60 + +hrs.start.slice(3), e = +hrs.end.slice(0, 2) * 60 + +hrs.end.slice(3);
         minutes = a.kind === 'late' ? t - s : e - t;
       }
       if (!(minutes > 0)) return { counted: 0, lines: [] };
@@ -181,6 +181,18 @@
     },
     disputeViolation: function (ctx, actor, a) { return Admin.disputeViolation(ctx, actor, a.id, a.text); },
     decideDispute: function (ctx, actor, a) { return Admin.decideDispute(ctx, actor, a.id, !!a.uphold, a.note); },
+    removeViolation: function (ctx, actor, a) { return Admin.removeViolation(ctx, actor, a.id, a.note); },
+    restoreViolation: function (ctx, actor, a) { return Admin.restoreViolation(ctx, actor, a.id, a.note); },
+    undoCheckIn: function (ctx, actor, a) { return Att.undoCheckIn(ctx, actor, a); },
+    /** Owner: every violation of a month, active and removed, to remove or put back. */
+    violations: function (ctx, actor, a) {
+      if (actor.role !== 'owner') Core._.fail('FORBIDDEN', 'Only the owner can see this.');
+      var month = a && /^\d{4}-\d{2}$/.test(a.month) ? a.month : Core._.today(ctx).slice(0, 7), names = {};
+      ctx.db.rows('People').forEach(function (p) { names[p.id] = p.name; });
+      return ctx.db.rows('Violations').filter(function (v) { return String(v.date).slice(0, 7) === month; })
+        .sort(function (x, y) { return x.date < y.date ? 1 : x.date > y.date ? -1 : 0; })
+        .map(function (v) { return { id: v.id, name: names[v.personId] || v.personId, date: v.date, rule: v.rule, note: v.note || '', removed: v.disputeState === 'removed', state: v.disputeState || '' }; });
+    },
     disputes: function (ctx, actor) {
       if (actor.role !== 'owner') throw err('FORBIDDEN', 'Only the owner.');
       var names = nameMap(ctx);
@@ -225,7 +237,7 @@
   function err(code, message) { var e = new Error(message); e.code = code; return e; }
 
   // Actions that only read. Everything else changes data and runs, from start to end, inside the server lock.
-  var READ_ONLY = { me: 1, previewLeave: 1, myLeaves: 1, pending: 1, effect: 1, photo: 1, myMonth: 1, today: 1, approvals: 1, incidentItems: 1,
+  var READ_ONLY = { violations: 1, me: 1, previewLeave: 1, myLeaves: 1, pending: 1, effect: 1, photo: 1, myMonth: 1, today: 1, approvals: 1, incidentItems: 1,
     disputes: 1, staffLeaves: 1, getSettings: 1, restrictions: 1, board: 1, todayAtGJ: 1, calendar: 1, myRestrictions: 1, monthReport: 1, devices: 1, notifications: 1 };
   var JPEG = /^data:image\/jpeg;base64,[A-Za-z0-9+\/]+=*$/;
   var TEXT_ARGS = ['reason', 'note', 'text', 'reasonText', 'overrideReason', 'label', 'deviceLabel', 'reasonCode', 'email', 'phone', 'halfStart', 'photoId', 'name', 'group',

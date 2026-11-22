@@ -336,6 +336,9 @@ test('shop day B: the 1st Sunday, roster in every clash rule, a manual violation
   const events = []; const at = (t, fn) => events.push({ t, fn, o: events.length });
   for (let h = 0; h < 24; h++) at(String(h).padStart(2, '0') + ':07', () => w.jobTwice(D(6), String(h).padStart(2, '0') + ':07', 'hourly'));
   const OFF = { Vikas: 'Roster off', Harsh: 'Roster off', Raunak: 'Roster off', Pooja: 'Roster off', Anita: 'Roster off' };
+  // Changed 22 Nov 2026: this day was written with weekday hours on Sunday. The owner then set Sunday hours for everyone
+  // (12:00-17:00, assumption 79); here they are set to Neha's weekday 09:30-18:30 so the timings below keep their meaning.
+  at('00:01', () => { ok(call(D(6), '00:01', 'setSetting', 'varun', { key: 'sundayDutyStart', value: '09:30' })); ok(call(D(6), '00:01', 'setSetting', 'varun', { key: 'sundayDutyEnd', value: '18:30' })); });
   at('09:20', () => eq(state('09:20'), Object.assign({ Neha: 'Not in yet', Manish: 'Not in yet', Muskan: 'Not in yet', Bhawna: 'Not in yet' }, OFF)));
   at('09:28', () => ok(call(D(6), '09:28', 'checkIn', 'manish', PIC)));
   at('09:30', () => ok(call(D(6), '09:30', 'checkIn', 'bhawna', PIC)));
@@ -378,14 +381,14 @@ test('shop day B: the 1st Sunday, roster in every clash rule, a manual violation
   // Next morning Aakash enters Muskan's check-out.
   eq(ok(call(D(7), '10:00', 'manualCheckOut', 'aakash', { personId: 'muskan', date: D(6), time: '19:45', reason: 'Forgot to check out' })).earlyMinutes, 0);
   const m = p => month(w, D(7), '10:05', p);
-  eq([m('neha').bank.used, m('neha').bank.passesUsed], [10, 1]); eq([m('bhawna').bank.used, m('bhawna').bank.passesUsed], [20, 1]); eq(m('muskan').bank.used, 28);
+  eq([m('neha').bank.used, m('neha').bank.passesUsed], [10, 1]); eq([m('bhawna').bank.used, m('bhawna').bank.passesUsed], [20, 1]); eq(m('muskan').bank.used, 91); // 22 Nov: the Sunday hours apply to everyone, Muskan too: in at 10:43 = 73 min after 09:30, 63 after the grace, + 28 as before
   eq(rules(m('manish')), ['06:manual:phone(upheld)']); eq([m('manish').ladder.violations, m('manish').ladder.recordOnly], [1, true]);
   eq([m('harsh').leaves.total, m('harsh').leaves.rosterSundays, m('harsh').bank.used], [2, 2, 0]);
   eq([m('muskan').leaves.total, m('muskan').onPayroll], [1, false]);
   eq(ok(call(D(7), '10:06', 'approvals', 'aakash')).dress, []);
   eqAlerts(w.alerts(), { aakash: { out: 2, 'missing-checkout': 1 }, muskan: { out: 1, decision: 1 }, manish: { violation: 1, dispute: 1, 'warn-v1': 1 },
     varun: { violation: 1, dispute: 1, 'daily-summary': 1 } });
-  eq(['LeaveRequests', 'ShortRequests', 'Outings', 'DayMinutes', 'Violations', 'Incidents'].map(t => w.sheet(t).length), [1, 0, 1, 3, 1, 1]);
+  eq(['LeaveRequests', 'ShortRequests', 'Outings', 'DayMinutes', 'Violations', 'Incidents'].map(t => w.sheet(t).length), [1, 0, 1, 4, 1, 1]); // 22 Nov: + Muskan's late row under the Sunday hours
   eq([w.sheet('Punches').filter(p => p.kind === 'in').length, w.sheet('Punches').filter(p => p.kind === 'out').length], [5, 5]);
   privacy(w, [['MUSKAN-B', 'muskan'], ['NOTE-M1', 'manish'], ['MANISH-D1', 'manish'], ['NOTE-V', 'manish']]);
 });

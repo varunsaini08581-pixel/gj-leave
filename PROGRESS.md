@@ -13,7 +13,7 @@ Separate app. Not part of GJ App / stock system. Nothing of that system is opene
 - 20 Nov 19:27 IST (owner, voice): going out over 15 minutes is NOT free: the whole outing comes from the 2-hour bank. The 2-hourly reminder is never sent between 00:00 and 06:00. One reminder on the evening before is fine. (Taken as: an outing of 15 minutes or less stays free; to confirm.)
 - 20 Nov 23:46 IST (owner): (1) lost owner phone: Aakash may approve the owner's new phone, AND the editor reset stays (63 confirmed). (2) Coming to work on a day of approved leave: the rule of 72 is confirmed. Sunday swaps get NO separate rule: the same rules apply to every day; the owner corrects swaps by hand. (3) Requests per day: from the 4th request a person sends in one day, everyone sees a red warning and it always goes for approval (Aakash); from the 6th it goes to Varun directly; nothing is refused. (4) The free outing (15 min or less) is free ONCE a day; other short outings of that day count whole. (5) The total limits stay as given before. Go live: 21 Nov 2026.
 
-## LIVE (from 21 Nov 2026)
+## LIVE (from 21 Nov 2026; trial 21-30 Nov)
 - Sheet "GJ Leave": 1M72Pp0SqqNDyqO2fYLtC7tZB3BMwSQSWMW4HXxVVOCY (bound Apps Script project "GJ Leave": 1_mlQxUgi5QCis8V0ys2eK6PUoCLFYykzxTgkiR2_ZLqiNPv2vzDW17lB).
 - Web app (deployment version 1 = commit 918bf97): https://script.google.com/macros/s/AKfycbzv9zU87xUiYZUz15T_KhDgwLOXN08PU-b2U6NDyDVkK0PVgtX-CaViHAB-ae2BesDqQw/exec ; docs/config.js points here.
 - Owner clicked Allow; setupOrUpgrade run; installTriggers run (4 timers; startDate 2026-11-21).
@@ -217,6 +217,9 @@ LIVE: Sheet 'GJ Leave' set up, web app deployed, timers installed, staff list co
 ### 21 Nov 2026, 15:18 IST
 New manuals: Team Manual (9 pages) and Owner Manual (6 pages) replace the staff guide and owner page.
 
+### 22 Nov 2026, 13:18 IST
+Owner decisions of 22 Nov built: Sunday hours, direct violation removal, fixing wrong taps; recountAllDays for the editor. 472 tests.
+
 ## Assumptions made in code (to show the owner together, not blocking)
 1. Per-day clash also covers "Going out" and planned late/early. Flagged to the owner twice, no objection.
 2. Auto violations for a leave (unannounced / 3rd+ emergency / restricted period) are recorded when the leave is GRANTED, not when it is only requested.
@@ -297,6 +300,9 @@ New manuals: Team Manual (9 pages) and Owner Manual (6 pages) replace the staff 
 76. Free outing once a day (owner 20 Nov): the first short outing of the day by approval time is free; any other outing of 15 min or less that day counts whole. The free outing still counts toward the "more than 2 hours away in a day" total (unchanged).
 77. Round 17/18 fixes: duty hours are kept per day (a change applies from tomorrow); a late / early request after the punch is refused; "informed because of a leave" needs the leave GRANTED before the arrival / leaving and counts only the hours it covered; one early leaving = one row while nothing is approved; outings count only inside duty hours; a violation follows its day and rule when the rows of a day change shape; a closed day clears the manager's minutes too; an edit cannot move a leave wholly into a locked month; the month lock closes waiting late / early requests BEFORE working out the result; setup adds missing default rules after a broken first run; damaged cells (DayMinutes kind, MonthSheet rows) are left out and named instead of breaking screens.
 78. Round 19: an edited request keeps its place in the request count of the day it was first sent (the edit is routed like the preview says); the red line counts only requests sent BEFORE it; a change of duty hours together with a roster / records-only / active change: the roster part applies from today, the hours from tomorrow; the owner's first phone counts as "in use" from its first call, also a read. The Sheet menu "Set owner PIN" works for anyone with edit access to the Sheet: the Sheet is shared with nobody (owner page says so).
+79. Owner, 22 Nov 2026: on Sundays everybody works 12:00-17:00 (Settings sundayDutyStart / sundayDutyEnd, owner screen "Sunday duty hours"); one helper Core.dutyOn(ctx, person, date) gives the hours of a day everywhere (late, early, absent, notice, half day, board). Roster Sundays off are unchanged.
+80. Owner, 22 Nov 2026: Varun can remove ANY violation directly (More > Menu > "Violations: remove or put back"), with a note; a removed one never comes back by itself (also when the day is counted again); he can put it back. Aakash or Varun can take back a check-in or a check-out tapped by mistake ("Fix a check-in or check-out"): nothing is deleted, the punches are marked void, the day is counted again, the person is told.
+81. Trial 21-30 Nov 2026 (owner): all violations recorded so far are removed ("Removed by Varun: trial period"). On 30 Nov, when the owner says so, ONLY activity data is wiped (leave requests, punches, minutes, outings, late/early requests, violations, incidents, alerts, month sheets); people, PINs, phones, salaries, rules, restrictions and settings are kept.
 
 ## Next
 - Owner still to answer: late/early request still PENDING when the person arrives - is "approved later = informed, rejected = not informed" right? (built this way)

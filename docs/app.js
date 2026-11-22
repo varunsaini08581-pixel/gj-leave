@@ -618,7 +618,7 @@
     });
   }
   window.GJApp = { h: h, show: show, toast: toast, api: api, run: run, button: button, confirmButton: confirmButton, whenOf: whenOf, state: state, VIEWS: VIEWS, go: go, drawTabs: drawTabs,
-    niceDate: niceDate, niceDates: niceDates, timeOf: timeOf, todayStr: todayStr, addDays: addDays, statusChip: statusChip, MON: MON, RULE_TEXT: RULE_TEXT, position: position };
+    niceDate: niceDate, niceDates: niceDates, timeOf: timeOf, todayStr: todayStr, addDays: addDays, statusChip: statusChip, MON: MON, RULE_TEXT: RULE_TEXT, position: position, shiftMonth: shiftMonth };
   try { if (navigator.serviceWorker && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js'); } catch (e) { /* the app works without it */ }
   function boot() { if (state.session.deviceToken) start(); else viewLogin(); }
   if (BROKEN) show([h('h1', {}, 'GJ Leave & Attendance'), h('div', { class: 'card' }, [h('p', {}, 'The app could not load completely. Check your internet connection, close the app and open it again.'), h('p', { class: 'muted' }, 'Nothing was saved. If this stays, tell Varun.')])]);

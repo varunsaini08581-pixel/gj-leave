@@ -33,9 +33,9 @@
   // ---------- menu on the More tab ----------
   window.GJMenu = function () {
     var role = state.me.role, items = [['Today at GJ', 'gj'], ['Notifications', 'notes']];
-    if (role !== 'staff') items = items.concat([['Record a violation / incident', 'incident'], ['Enter leave for a staff member', 'enter'], ['Staff leaves: cancel or shorten', 'leaves'], ['Enter a check-in (phone or camera problem)', 'manualin'], ['Enter a forgotten check-out', 'manualout'], ['Calendar', 'calendar'],
+    if (role !== 'staff') items = items.concat([['Record a violation / incident', 'incident'], ['Enter leave for a staff member', 'enter'], ['Staff leaves: cancel or shorten', 'leaves'], ['Enter a check-in (phone or camera problem)', 'manualin'], ['Enter a forgotten check-out', 'manualout'], ['Fix a check-in or check-out (taken by mistake)', 'fixpunch'], ['Calendar', 'calendar'],
       ['Month report', 'report'], ['Restrictions (blackout dates)', 'restrictions'], ['Set shop location', 'shop']]);
-    if (role === 'owner') items = items.concat([['Disputes', 'disputes'], ['Override a rule (leave)', 'override'], ['People, duty times and pay', 'people'], ['Phones', 'phones'], ['Clash rules', 'rules'], ['Shop-closed days', 'closed'], ['Grace table', 'grace']]);
+    if (role === 'owner') items = items.concat([['Violations: remove or put back', 'violations'], ['Sunday duty hours', 'sunday'], ['Disputes', 'disputes'], ['Override a rule (leave)', 'override'], ['People, duty times and pay', 'people'], ['Phones', 'phones'], ['Clash rules', 'rules'], ['Shop-closed days', 'closed'], ['Grace table', 'grace']]);
     return h('div', { class: 'card' }, [h('h2', {}, 'Menu'), h('ul', { class: 'list' }, items.map(function (it) {
       return h('li', {}, button(it[0], 'small', function () { open(it[1]); }));
     }))]);
@@ -115,6 +115,56 @@
           h('div', { class: 'btns' }, A.confirmButton('Take back the check-out', '', 'Tap again to take back this check-out', function () {
             return run(api('undoCheckOut', { personId: who.value, date: date.value, reason: why.value }), 'Check-out taken back.');
           }))])]);
+    }).catch(function () {});
+  };
+
+  // ---------- Aakash / Varun: take back a check-in or check-out tapped by mistake ----------
+  V.fixpunch = function () {
+    run(api('incidentItems')).then(function (d) {
+      var who = h('select', {}, d.people.map(function (p) { return h('option', { value: p.id }, p.name); })), date = h('input', { type: 'date', value: A.todayStr(), max: A.todayStr() }),
+        why = h('input', { placeholder: 'Why? (required)', maxlength: 120 });
+      show([back(), h('h1', {}, 'Fix a check-in or check-out'), h('p', { class: 'sub' }, 'For a tap made by mistake: wrong person, wrong time, a test. Nothing is deleted; the tap is marked as taken back and the day is counted again. The person is told.'),
+        h('div', { class: 'card' }, [field('Staff member', who), field('Date', date), field('Reason', why)]),
+        h('div', { class: 'card' }, [h('h2', {}, 'Take back the check-out'), h('p', { class: 'muted' }, 'The person is checked in again and can check out later. Minutes counted for that check-out are removed.'),
+          h('div', { class: 'btns' }, A.confirmButton('Take back the check-out', '', 'Tap again to take back this check-out', function () {
+            return run(api('undoCheckOut', { personId: who.value, date: date.value, reason: why.value }), 'Check-out taken back.');
+          }))]),
+        h('div', { class: 'card' }, [h('h2', {}, 'Take back the check-in'), h('p', { class: 'muted' }, 'The check-in and the check-out of that day are both taken back. The person can check in again; if the day is over and nobody enters a check-in, the evening check may mark the day absent.'),
+          h('div', { class: 'btns' }, A.confirmButton('Take back the check-in', 'danger', 'Tap again to take back this check-in', function () {
+            return run(api('undoCheckIn', { personId: who.value, date: date.value, reason: why.value }), 'Check-in taken back.');
+          }))])]);
+    }).catch(function () {});
+  };
+
+  // ---------- owner: remove or put back any violation ----------
+  V.violations = function (month) {
+    month = typeof month === 'string' ? month : A.todayStr().slice(0, 7);
+    run(api('violations', { month: month })).then(function (list) {
+      var prev = A.shiftMonth ? A.shiftMonth(month, -1) : null, next = A.shiftMonth ? A.shiftMonth(month, 1) : null;
+      var live = list.filter(function (v) { return !v.removed; }).length;
+      var cards = [back(), h('h1', {}, 'Violations'), h('p', { class: 'sub' }, (A.MON ? A.MON[+month.slice(5) - 1] + ' ' + month.slice(0, 4) : month) + ': ' + live + ' active, ' + (list.length - live) + ' removed. Remove one given by mistake; a removed one never comes back by itself.')];
+      if (prev) cards.push(h('div', { class: 'btns' }, [button('Previous month', 'small', function () { V.violations(prev); }), next && next <= A.todayStr().slice(0, 7) ? button('Next month', 'small', function () { V.violations(next); }) : null]));
+      list.forEach(function (v) {
+        var note = h('input', { placeholder: v.removed ? 'Why is it put back? (required)' : 'Why is it removed? (required)', maxlength: 200 });
+        cards.push(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('strong', {}, v.name + ' · ' + A.niceDate(v.date)), h('span', { class: 'chip ' + (v.removed ? 'blue' : 'red') }, v.removed ? 'Removed' : 'Active')]),
+          h('p', {}, A.RULE_TEXT[v.rule] || v.rule), v.note ? h('p', { class: 'muted' }, v.note) : null, note,
+          h('div', { class: 'btns' }, v.removed
+            ? button('Put back', '', function () { return run(api('restoreViolation', { id: v.id, note: note.value }), 'Put back.').then(function () { V.violations(month); }); })
+            : button('Remove violation', 'good', function () { return run(api('removeViolation', { id: v.id, note: note.value }), 'Removed.').then(function () { V.violations(month); }); }))]));
+      });
+      if (!list.length) cards.push(h('div', { class: 'card' }, h('p', { class: 'muted' }, 'No violations in this month.')));
+      show(cards);
+    }).catch(function () {});
+  };
+
+  // ---------- owner: Sunday duty hours ----------
+  V.sunday = function () {
+    run(api('getSettings')).then(function (s) {
+      var st = h('input', { type: 'time', value: s.settings.sundayDutyStart || '12:00' }), en = h('input', { type: 'time', value: s.settings.sundayDutyEnd || '17:00' });
+      show([back(), h('h1', {}, 'Sunday duty hours'), h('p', { class: 'sub' }, 'On Sundays these hours apply to everyone who works that Sunday (roster Sundays off are not affected). Late, early, absent and leave notice on a Sunday are counted from these hours.'),
+        h('div', { class: 'card' }, [field('Start', st), field('End', en), h('div', { class: 'btns' }, button('Save', 'primary', function () {
+          return run(api('setSetting', { key: 'sundayDutyStart', value: st.value })).then(function () { return run(api('setSetting', { key: 'sundayDutyEnd', value: en.value }), 'Saved.'); }).then(V.sunday);
+        }))])]);
     }).catch(function () {});
   };
 

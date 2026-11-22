@@ -29,8 +29,8 @@
 
   /** Expected start and end of work today, moved by an approved half day at either end. */
   function expectedDay(ctx, person, date) {
-    var then = Cal.asOn(person, date); // the duty hours the person had on that day, not the ones Settings show today
-    var start = hhmmToMin(Cal.isTime(then.dutyStart) ? then.dutyStart : person.dutyStart), end = hhmmToMin(Cal.isTime(then.dutyEnd) ? then.dutyEnd : person.dutyEnd);
+    var hours = H.dutyOn(ctx, person, date); // the hours of THAT day: Sunday hours on a Sunday, else the person's hours then
+    var start = hhmmToMin(hours.start), end = hhmmToMin(hours.end);
     var lv = grantedLeaveOn(ctx, person.id, date);
     var win = null;
     if (lv && lv.kind === 'half' && lv.halfStart) {
@@ -344,6 +344,28 @@
       H.audit(ctx, actor.id, 'punch.undo-out', out.id, { personId: a.personId, date: date, reason: a.reason });
       H.notify(ctx, a.personId, 'decision', 'Check-out taken back', niceDay(date) + ': you are checked in again. Check out when you leave.', out.id);
       return { id: out.id };
+    });
+  }
+
+  /**
+   * Aakash or Varun takes back a check-in tapped by mistake (wrong person, wrong day, a test). The check-out of that
+   * day goes with it; nothing is deleted (the punches are marked void) and the day is counted again.
+   */
+  function undoCheckIn(ctx, actor, a) {
+    return ctx.env.withLock(function () {
+      boss(actor);
+      var date = a.date || H.today(ctx);
+      if (!Cal.isDate(date) || date > H.today(ctx)) H.fail('BLOCKED', 'Pick the date.');
+      H.assertOpen(ctx, date);
+      if (!String(a.reason || '').trim()) H.fail('REASON', 'Write why the check-in is taken back.');
+      var pin = punchesToday(ctx, a.personId, date, 'in')[0];
+      if (!pin) H.fail('NOT_FOUND', 'There is no check-in on that day.');
+      ctx.db.update('Punches', pin.id, { kind: 'in-void' });
+      punchesToday(ctx, a.personId, date, 'out').forEach(function (p) { ctx.db.update('Punches', p.id, { kind: 'out-void' }); });
+      recountDay(ctx, a.personId, date);
+      H.audit(ctx, actor.id, 'punch.undo-in', pin.id, { personId: a.personId, date: date, reason: String(a.reason).trim() });
+      H.notify(ctx, a.personId, 'decision', 'Check-in taken back', niceDay(date) + ': your check-in was taken back by ' + actor.name + '. ' + String(a.reason).trim(), pin.id);
+      return { id: pin.id };
     });
   }
 
@@ -831,7 +853,7 @@
   }
 
   var api = { requestShort: requestShort, decideShort: decideShort, checkIn: checkIn, checkOut: checkOut, goingOut: goingOut, decideOuting: decideOuting,
-    imBack: imBack, confirmBack: confirmBack, manualCheckOut: manualCheckOut, undoCheckOut: undoCheckOut, cancelShort: cancelShort, keepAbsent: keepAbsent, expectedDay: expectedDay, uncovered: uncovered, decideDress: decideDress, manualCheckIn: manualCheckIn, effectOf: effectOf, hints: hints, dressIssues: dressIssues, remindBack: remindBack, myMonth: myMonth, liveMonth: liveMonth, endOfDay: endOfDay, excuseAbsence: excuseAbsence,
+    imBack: imBack, confirmBack: confirmBack, manualCheckOut: manualCheckOut, undoCheckOut: undoCheckOut, undoCheckIn: undoCheckIn, cancelShort: cancelShort, keepAbsent: keepAbsent, expectedDay: expectedDay, uncovered: uncovered, decideDress: decideDress, manualCheckIn: manualCheckIn, effectOf: effectOf, hints: hints, dressIssues: dressIssues, remindBack: remindBack, myMonth: myMonth, liveMonth: liveMonth, endOfDay: endOfDay, excuseAbsence: excuseAbsence,
     syncViolations: syncViolations };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GJAttendance = api;

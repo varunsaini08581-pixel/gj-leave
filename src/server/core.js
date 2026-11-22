@@ -60,6 +60,19 @@
   }
   var MAX_EDITS = 10;
   function hhmmToMin(t) { var a = t.split(':'); return +a[0] * 60 + +a[1]; }
+  /**
+   * The duty hours of one person on one date. Owner, 22 Nov 2026: on Sundays everybody works 12:00 to 17:00
+   * (Settings sundayDutyStart / sundayDutyEnd); on other days the person's own hours as they were on that date.
+   */
+  var SUNDAY_DEFAULT = { start: '12:00', end: '17:00' };
+  function dutyOn(ctx, person, date) {
+    if (Cal.isDate(date) && Cal.weekday(date) === 0) {
+      var s = settingValue(ctx, 'sundayDutyStart'), e = settingValue(ctx, 'sundayDutyEnd');
+      return { start: Cal.isTime(s) ? s : SUNDAY_DEFAULT.start, end: Cal.isTime(e) ? e : SUNDAY_DEFAULT.end };
+    }
+    var then = Cal.isDate(date) ? Cal.asOn(person, date) : person;
+    return { start: Cal.isTime(then.dutyStart) ? then.dutyStart : person.dutyStart, end: Cal.isTime(then.dutyEnd) ? then.dutyEnd : person.dutyEnd };
+  }
   function settingValue(ctx, key) { var s = ctx.db.rows('Settings').filter(function (x) { return x.key === key; })[0]; return s ? s.value : ''; }
   /** Shop-closed days (Settings). A leave on a closed day uses no quota. */
   function closedSet(ctx) {
@@ -319,7 +332,7 @@
     });
     if (input.kind !== 'full' && input.kind !== 'half') problems.push('Choose full day or half day.');
     if (input.kind === 'half' && (dates.length !== 1 || !Cal.isTime(input.halfStart))) problems.push('A half day is one date with a start time.');
-    else if (input.kind === 'half' && (hhmmToMin(input.halfStart) < hhmmToMin(person.dutyStart) || hhmmToMin(input.halfStart) + HALF_DAY_MINUTES > hhmmToMin(person.dutyEnd)))
+    else if (input.kind === 'half' && (hhmmToMin(input.halfStart) < hhmmToMin(dutyOn(ctx, person, input.dates[0]).start) || hhmmToMin(input.halfStart) + HALF_DAY_MINUTES > hhmmToMin(dutyOn(ctx, person, input.dates[0]).end)))
       problems.push('The half day (4 h 30 min) must be inside your duty hours.');
     if (REASONS.indexOf(input.reasonCode) === -1) problems.push('Choose a reason.');
     if (typeof input.reasonText !== 'string' || !input.reasonText.trim()) problems.push('Write the reason.');
@@ -339,7 +352,7 @@
     // The first LEAVE day: the person's own roster Sunday or a shop-closed day at the front of the request is not it.
     var shut = closedSet(ctx);
     var firstDay = dates.filter(function (d) { return !Cal.isRosterOff(person, d) && !shut[d]; })[0] || dates[0];
-    var dutyStartAt = toMs(firstDay, person.dutyStart);
+    var dutyStartAt = toMs(firstDay, dutyOn(ctx, person, firstDay).start);
     var submittedAt = (opts && opts.at) || ctx.now;
     var noticeHours = (dutyStartAt - submittedAt) / 3600000;
     var type = Leave.noticeType(submittedAt, dutyStartAt);
@@ -389,7 +402,7 @@
     if (penaltyEmergency) warnings.push('This is emergency no. ' + emergencyNo + ' this month: 1 violation, and it is not a free leave.');
     if (restr.violations) warnings.push(restr.hits[0].message);
     if (worst.daysAboveQuota > 0 && !person.noQuota) warnings.push('Above the 5 free leaves ' + (worst === quota ? 'this month' : 'in the second month') + ' by ' + worst.daysAboveQuota + '.');
-    if (input.kind === 'half' && hhmmToMin(input.halfStart) > hhmmToMin(person.dutyStart) && hhmmToMin(input.halfStart) + HALF_DAY_MINUTES < hhmmToMin(person.dutyEnd))
+    if (input.kind === 'half' && hhmmToMin(input.halfStart) > hhmmToMin(dutyOn(ctx, person, input.dates[0]).start) && hhmmToMin(input.halfStart) + HALF_DAY_MINUTES < hhmmToMin(dutyOn(ctx, person, input.dates[0]).end))
       warnings.push('This half day is in the middle of your shift. Do not check out when you leave: come back after it and check out at the end of duty. If you check out when it starts, the time after it counts as leaving early.');
     if (clash.ok) {
       // A request that is still waiting blocks no one, but the applicant is told: the first one approved holds the slot.
@@ -447,7 +460,7 @@
   }
 
   function plainNote(note) { return String(note || '').replace(/( \| )?(No longer applies|Applies again|Recalculated after a correction|Applies again after a correction)/g, ''); }
-  function removedByVarun(v) { return v.disputeState === 'removed' && /Dispute removed:/.test(v.note || ''); }
+  function removedByVarun(v) { return v.disputeState === 'removed' && /Dispute removed:|Removed by Varun:/.test(v.note || ''); }
   /** A violation that no longer applies is marked removed (never deleted); the person and the owner are told. */
   function withdrawRow(ctx, v, why) {
     var note = plainNote(v.note);
@@ -595,7 +608,7 @@
     return ctx.db.rows('Punches').some(function (x) { return x.personId === personId && x.date === date && x.kind === 'in'; });
   }
   /** Has this working day ended for the person (server time)? */
-  function dayOver(ctx, person, date) { return ctx.now >= toMs(date, person.dutyEnd); }
+  function dayOver(ctx, person, date) { return ctx.now >= toMs(date, dutyOn(ctx, person, date).end); }
 
   /** Called whenever a request becomes Approved or Recorded. */
   function onGranted(ctx, r) {
@@ -764,7 +777,7 @@
         return { id: id, status: 'Cancelled' };
       }
       var person = find(ctx, 'People', r.personId);
-      var started = ctx.now >= toMs(r.dates[0], r.kind === 'half' ? r.halfStart : person.dutyStart);
+      var started = ctx.now >= toMs(r.dates[0], r.kind === 'half' ? r.halfStart : dutyOn(ctx, person, r.dates[0]).start);
       var isBoss = actor.role !== 'staff';
       if (actor.id !== r.personId && !isBoss) fail('FORBIDDEN', 'You can cancel only your own request.');
       if (started && !isBoss) fail('FORBIDDEN', 'This leave has started. Ask Aakash or Varun.');
@@ -775,7 +788,7 @@
       var now = today(ctx);
       var gone = started && GRANTED[r.status] ? r.dates.filter(function (d) {
         if (hasCheckIn(ctx, r.personId, d)) return false;
-        return d < now || (d === now && ctx.now >= toMs(d, person.dutyStart));
+        return d < now || (d === now && ctx.now >= toMs(d, dutyOn(ctx, person, d).start));
       }) : [];
       // Ended on its last day: the days before today were taken and stay; today is given back (the person is coming in).
       if (gone.length === r.dates.length && r.dates.length > 1 && r.dates.indexOf(now) !== -1) gone = gone.filter(function (d) { return d < now; });
@@ -807,7 +820,7 @@
 
   var api = { REASONS: REASONS, setPin: setPin, login: login, decideDevice: decideDevice, authenticate: authenticate,
     signOut: signOut, previewLeave: previewLeave, submitLeave: submitLeave, decideLeave: decideLeave, cancelLeave: cancelLeave, toMs: toMs,
-    _: { requestLimit: requestLimit, sentOnDay: sentOnDay, withdrawRow: withdrawRow, reviveRow: reviveRow, removedByVarun: removedByVarun, restrictions: restrictions, rules: rules, syncLeaveViolations: syncLeaveViolations, hist: addHistory, MAX_EDITS: MAX_EDITS, toldWithdrawn: toldWithdrawn, addDays: Cal.addDays, deciders: deciders, isEmergency: isEmergency, renumberEmergencies: renumberEmergencies, niceDates: niceDates, hooks: hooks, lockedMonths: lockedMonths, assertOpen: assertOpen, stamp: stamp, fail: fail, failKeep: failKeep, closedSet: closedSet, autoDays: autoDays, markAbsent: markAbsent, hasCheckIn: hasCheckIn, dayOver: dayOver,
+    _: { dutyOn: dutyOn, requestLimit: requestLimit, sentOnDay: sentOnDay, withdrawRow: withdrawRow, reviveRow: reviveRow, removedByVarun: removedByVarun, restrictions: restrictions, rules: rules, syncLeaveViolations: syncLeaveViolations, hist: addHistory, MAX_EDITS: MAX_EDITS, toldWithdrawn: toldWithdrawn, addDays: Cal.addDays, deciders: deciders, isEmergency: isEmergency, renumberEmergencies: renumberEmergencies, niceDates: niceDates, hooks: hooks, lockedMonths: lockedMonths, assertOpen: assertOpen, stamp: stamp, fail: fail, failKeep: failKeep, closedSet: closedSet, autoDays: autoDays, markAbsent: markAbsent, hasCheckIn: hasCheckIn, dayOver: dayOver,
       withdrawViolations: withdrawViolations, GRANTED: GRANTED, ABSENT: ABSENT, HALF_DAY_MINUTES: HALF_DAY_MINUTES, settingValue: settingValue, hhmmToMin: hhmmToMin, find: find, audit: audit, notify: notify, byRole: byRole, today: today, peopleMap: peopleMap, rules: rules,
       approvedAway: approvedAway, liveLeaves: liveLeaves, IST_OFFSET_MS: IST_OFFSET_MS,
       evaluate: evaluate, onGranted: onGranted, ruleLabel: ruleLabel, STATUS_FOR: STATUS_FOR, OPEN: OPEN } };
