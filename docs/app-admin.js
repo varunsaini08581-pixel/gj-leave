@@ -23,12 +23,33 @@
   }
 
   // A photo is fetched through the API (private Drive folder), never by a public link.
-  window.GJPhoto = function (id) {
+  // fullId (optional): the full photo opened on a tap; without it the picture shown is opened.
+  window.GJPhoto = function (id, fullId) {
     if (!id) return null;
-    var img = h('img', { alt: 'Check-in photo', style: 'width:100%;border-radius:10px;margin-top:8px;background:#e7ebf3;min-height:60px' });
+    var img = h('img', { alt: 'Check-in photo', style: 'width:100%;border-radius:10px;margin-top:8px;background:#e7ebf3;min-height:60px;cursor:zoom-in' });
+    var big = fullId || id;
     api('photo', { id: id }).then(function (r) { img.src = r.data; }).catch(function () { img.replaceWith(h('div', { class: 'muted' }, 'Photo not available.')); });
-    return img;
+    img.addEventListener('click', function () { viewPhoto(big, big === id ? img.src : ''); });
+    var tip = h('div', { class: 'muted', style: 'font-size:13px;margin-top:4px' }, fullId ? 'Tap the photo to open it in full size.' : 'Tap the photo to enlarge it.');
+    return h('div', {}, [img, tip]);
   };
+  /** Full-screen photo: fits the screen first; Zoom in / Zoom out, and the picture can be dragged around. */
+  function viewPhoto(id, src) {
+    var zoom = 1;
+    var pic = h('img', { alt: 'Check-in photo', style: 'display:block;flex:0 0 auto;width:100%;max-width:none;height:auto;margin:auto' });
+    var pane = h('div', { style: 'flex:1;overflow:auto;-webkit-overflow-scrolling:touch;background:#000;display:flex;align-items:center' }, pic);
+    var label = h('span', { style: 'min-width:54px;text-align:center;font-weight:700' }, '100%');
+    function set(z) { zoom = Math.max(1, Math.min(5, z)); pic.style.width = (zoom * 100) + '%'; pane.style.alignItems = zoom > 1 ? 'flex-start' : 'center'; label.textContent = Math.round(zoom * 100) + '%'; }
+    var bar = h('div', { style: 'display:flex;gap:8px;align-items:center;padding:10px;background:#14213d;color:#fff;padding-bottom:calc(10px + env(safe-area-inset-bottom))' }, [
+      button('Zoom out', 'small', function () { set(zoom / 1.6); }), label, button('Zoom in', 'small', function () { set(zoom * 1.6); }),
+      h('span', { style: 'flex:1' }), button('Close', 'small', function () { wrap.remove(); })]);
+    var note = h('div', { style: 'padding:8px 12px;background:#14213d;color:#fff;font-size:14px' }, src ? '' : 'Loading the full photo…');
+    var wrap = h('div', { style: 'position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;background:#000' }, [note, pane, bar]);
+    pic.addEventListener('dblclick', function () { set(zoom > 1 ? 1 : 2.5); });
+    document.body.appendChild(wrap);
+    if (src) { pic.src = src; note.remove(); return; }
+    api('photo', { id: id }).then(function (r) { pic.src = r.data; note.remove(); }).catch(function () { note.textContent = 'The full photo could not be loaded.'; });
+  }
 
   // ---------- menu on the More tab ----------
   window.GJMenu = function () {
@@ -63,7 +84,7 @@
     run(api('todayAtGJ')).then(function (list) {
       show([back(), h('h1', {}, 'Today at GJ'), h('p', { class: 'sub' }, 'Today’s check-ins, visible to everyone.'),
         h('div', { class: 'card' }, list.length ? h('ul', { class: 'list' }, list.map(function (x) {
-          return h('li', {}, [h('div', { class: 'row' }, [h('strong', {}, x.name), h('span', {}, A.timeOf(x.at))]), window.GJPhoto ? window.GJPhoto(x.photoId) : null]);
+          return h('li', {}, [h('div', { class: 'row' }, [h('strong', {}, x.name), h('span', {}, A.timeOf(x.at))]), window.GJPhoto ? window.GJPhoto(x.photoId, x.fullId) : null]);
         })) : h('p', { class: 'muted' }, 'Nobody has checked in yet.'))]);
     }).catch(function () {});
   };

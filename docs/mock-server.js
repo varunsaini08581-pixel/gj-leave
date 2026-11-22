@@ -3294,11 +3294,12 @@
   }
 
   /** Today's check-in photos: visible to all staff, the owner and the manager. */
-  function todayAtGJ(ctx) {
+  function todayAtGJ(ctx, actor) {
     var date = H.today(ctx), names = {};
     ctx.db.rows('People').forEach(function (p) { names[p.id] = p.name; });
+    // fullId: the full photo, only for those who may already open it (Varun, Aakash, the person himself).
     return ctx.db.rows('Punches').filter(function (x) { return x.date === date && x.kind === 'in'; })
-      .map(function (x) { return { name: names[x.personId], at: x.at, photoId: x.thumbId }; });
+      .map(function (x) { return { name: names[x.personId], at: x.at, photoId: x.thumbId, fullId: x.photoId && actor && (actor.role !== 'staff' || actor.id === x.personId) ? x.photoId : '' }; });
   }
 
   /** Month grid by group, with roster Sundays, restrictions and clash-risk days. */
@@ -3867,7 +3868,7 @@
     setSetting: function (ctx, actor, a) { return Admin.setSetting(ctx, actor, a.key, a.value); },
     setShopPoint: function (ctx, actor, a) { return Admin.setShopPoint(ctx, actor, a.samples); },
     board: function (ctx, actor) { return Views.board(ctx, actor); },
-    todayAtGJ: function (ctx) { return Views.todayAtGJ(ctx); },
+    todayAtGJ: function (ctx, actor) { return Views.todayAtGJ(ctx, actor); },
     calendar: function (ctx, actor, a) { return Views.calendar(ctx, actor, a.month); },
     myRestrictions: function (ctx, actor) { return Views.myRestrictions(ctx, actor); },
     monthReport: function (ctx, actor, a) { return Views.monthReport(ctx, actor, a.month); },

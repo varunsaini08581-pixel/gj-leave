@@ -213,7 +213,7 @@
     setSetting: function (ctx, actor, a) { return Admin.setSetting(ctx, actor, a.key, a.value); },
     setShopPoint: function (ctx, actor, a) { return Admin.setShopPoint(ctx, actor, a.samples); },
     board: function (ctx, actor) { return Views.board(ctx, actor); },
-    todayAtGJ: function (ctx) { return Views.todayAtGJ(ctx); },
+    todayAtGJ: function (ctx, actor) { return Views.todayAtGJ(ctx, actor); },
     calendar: function (ctx, actor, a) { return Views.calendar(ctx, actor, a.month); },
     myRestrictions: function (ctx, actor) { return Views.myRestrictions(ctx, actor); },
     monthReport: function (ctx, actor, a) { return Views.monthReport(ctx, actor, a.month); },

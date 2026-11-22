@@ -6,7 +6,7 @@
  */
 (function () {
   'use strict';
-  var PHOTO_W = 1280, THUMB_W = 320;
+  var PHOTO_W = 1920, THUMB_W = 360, PHOTO_MAX = 880000; // characters: the server accepts up to 900,000
 
   function el(tag, style, text) { var e = document.createElement(tag); if (style) e.style.cssText = style; if (text) e.textContent = text; return e; }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -20,17 +20,33 @@
     return new Promise(function (ok) {
       if (!navigator.geolocation) return ok(null);
       navigator.geolocation.getCurrentPosition(function (p) { ok({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy) }); }, function () { ok(null); },
-        { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
     });
   }
   function openCamera(demo) {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject(new Error('This browser cannot open the camera.'));
     // Back camera only. "exact" means the front camera can never be offered.
-    return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { exact: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } }).catch(function (e) {
+    return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { exact: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } }).catch(function (e) {
       if (demo) return navigator.mediaDevices.getUserMedia({ audio: false, video: true }); // demo on a laptop only
       if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) throw new Error('Camera permission is off. Allow the camera for this app in the phone settings.');
       throw new Error('The back camera was not found. A check-in photo must be taken with the back camera.');
     });
+  }
+
+  /**
+   * A real still photo where the browser can take one (Android Chrome: sharper, focused, full camera
+   * resolution), otherwise the current video frame. A still that is not landscape is not used.
+   */
+  function still(video, stream) {
+    var frame = Promise.resolve(video);
+    try {
+      var track = stream && stream.getVideoTracks()[0];
+      if (!track || typeof window.ImageCapture !== 'function' || typeof window.createImageBitmap !== 'function') return frame;
+      var job = new window.ImageCapture(track).takePhoto().then(function (blob) { return createImageBitmap(blob); })
+        .then(function (bmp) { return bmp.width > bmp.height ? bmp : video; });
+      var late = new Promise(function (ok) { setTimeout(function () { ok(video); }, 5000); });
+      return Promise.race([job, late]).catch(function () { return video; });
+    } catch (e) { return frame; }
   }
 
   function capture(opts) {
@@ -67,24 +83,38 @@
       shoot.onclick = function () {
         if (!landscape() || done) return;
         shoot.disabled = true; hint.textContent = 'Saving the photo…';
-        var scale = Math.min(1, PHOTO_W / video.videoWidth), w = Math.round(video.videoWidth * scale), hgt = Math.round(video.videoHeight * scale);
-        var canvas = document.createElement('canvas'); canvas.width = w; canvas.height = hgt;
-        var g = canvas.getContext('2d', { willReadFrequently: true }); g.drawImage(video, 0, 0, w, hgt);
         var takenAt = Date.now() + (opts.serverOffsetMs || 0); // server time, never the phone clock
-        var dressJob = opts.dressCheck && window.GJDress ? window.GJDress.check(canvas, 12000) : Promise.resolve(null);
-        Promise.all([where, dressJob]).then(function (r) {
+        var canvas, g, w, hgt;
+        still(video, stream).then(function (src) {
+          var sw = src.width || video.videoWidth, sh = src.height || video.videoHeight;
+          var scale = Math.min(1, PHOTO_W / sw); w = Math.round(sw * scale); hgt = Math.round(sh * scale);
+          canvas = document.createElement('canvas'); canvas.width = w; canvas.height = hgt;
+          g = canvas.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, w, hgt);
+          var dressJob = opts.dressCheck && window.GJDress ? window.GJDress.check(canvas, 12000) : Promise.resolve(null);
+          return Promise.all([where, dressJob]);
+        }).then(function (r) {
           var pos = r[0], dress = r[1];
+          // The small picture for "Today at GJ" is made from the clean photo, with its own short stamp that stays readable.
+          var t = document.createElement('canvas'); t.width = THUMB_W; t.height = Math.round(hgt * THUMB_W / w);
+          var tg = t.getContext('2d'); tg.imageSmoothingQuality = 'high'; tg.drawImage(canvas, 0, 0, t.width, t.height);
+          var tf = 13; tg.fillStyle = 'rgba(0,0,0,.62)'; tg.fillRect(0, t.height - tf * 1.8, t.width, tf * 1.8);
+          tg.fillStyle = '#fff'; tg.font = '700 ' + tf + 'px system-ui, sans-serif'; tg.textBaseline = 'top'; tg.fillText(opts.name + ' · ' + stampTime(takenAt).slice(11, 16) + ' IST', 6, t.height - tf * 1.8 + tf * 0.4);
           var lines = ['GJ Leave · ' + opts.name + ' · ' + stampTime(takenAt) + ' (server time)',
-            pos ? pos.lat.toFixed(5) + ', ' + pos.lng.toFixed(5) + ' ±' + pos.accuracy + ' m' + (opts.shopPoint ? ' · ' + distance(opts.shopPoint, pos) + ' m from shop point' : '') : 'Location not available',
+            pos ? 'Location ' + pos.lat.toFixed(5) + ', ' + pos.lng.toFixed(5) + ' ±' + pos.accuracy + ' m' + (opts.shopPoint ? ' · ' + distance(opts.shopPoint, pos) + ' m from shop' : '') : 'Location: not given by this phone (Location off or not allowed)',
             'Device ' + (opts.deviceShort || '----')];
-          var fs = Math.max(13, Math.round(hgt / 34)), boxH = fs * 1.35 * lines.length + fs * 0.7;
-          g.fillStyle = 'rgba(0,0,0,.62)'; g.fillRect(0, hgt - boxH, w, boxH);
-          g.fillStyle = '#fff'; g.font = '600 ' + fs + 'px system-ui, sans-serif'; g.textBaseline = 'top';
-          lines.forEach(function (t, i) { g.fillText(t, fs * 0.6, hgt - boxH + fs * 0.35 + i * fs * 1.35); });
-          var photo = canvas.toDataURL('image/jpeg', 0.72);
-          if (photo.length > 880000) photo = canvas.toDataURL('image/jpeg', 0.5);
-          var t = document.createElement('canvas'); t.width = THUMB_W; t.height = Math.round(hgt * THUMB_W / w); t.getContext('2d').drawImage(canvas, 0, 0, t.width, t.height);
-          var thumb = t.toDataURL('image/jpeg', 0.6);
+          var fs = Math.max(18, Math.round(hgt / 26)), boxH = fs * 1.35 * lines.length + fs * 0.7;
+          g.font = '700 ' + fs + 'px system-ui, sans-serif';
+          while (fs > 12 && Math.max.apply(null, lines.map(function (x) { return g.measureText(x).width; })) > w - fs * 1.2) { fs -= 1; g.font = '700 ' + fs + 'px system-ui, sans-serif'; boxH = fs * 1.35 * lines.length + fs * 0.7; }
+          g.fillStyle = 'rgba(0,0,0,.7)'; g.fillRect(0, hgt - boxH, w, boxH);
+          g.fillStyle = '#fff'; g.textBaseline = 'top';
+          lines.forEach(function (x, i) { g.fillText(x, fs * 0.6, hgt - boxH + fs * 0.35 + i * fs * 1.35); });
+          var photo = '', qs = [0.9, 0.82, 0.74, 0.65, 0.55];
+          for (var qi = 0; qi < qs.length && (!photo || photo.length > PHOTO_MAX); qi++) photo = canvas.toDataURL('image/jpeg', qs[qi]);
+          if (photo.length > PHOTO_MAX) { // a very detailed picture: a little smaller, still sharp
+            var c2 = document.createElement('canvas'); c2.width = Math.round(w * 0.75); c2.height = Math.round(hgt * 0.75);
+            var g2 = c2.getContext('2d'); g2.imageSmoothingQuality = 'high'; g2.drawImage(canvas, 0, 0, c2.width, c2.height); photo = c2.toDataURL('image/jpeg', 0.7);
+          }
+          var thumb = t.toDataURL('image/jpeg', 0.7);
           if (thumb.length > 42000) thumb = t.toDataURL('image/jpeg', 0.35); // must fit in one Sheet cell
           var out = { photo: photo, thumb: thumb, dress: dress || undefined };
           if (pos) { out.lat = pos.lat; out.lng = pos.lng; out.accuracy = pos.accuracy; }
