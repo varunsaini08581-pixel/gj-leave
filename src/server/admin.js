@@ -137,6 +137,51 @@
       return { id: id };
     });
   }
+  /**
+   * Owner, 24 Nov 2026 (rules of 1 Dec 2026 on): Aakash or Varun marks a leave
+   *  - 'proof': ill / sudden family problem informed 1 to 2 hours before duty, ORIGINAL proof seen -> counts as an
+   *    emergency leave (numbered with the month's emergencies), the unannounced violation is withdrawn;
+   *  - 'accident': an accident or a real emergency -> full exception: no notice rule, no violation (also for a day
+   *    absent without a request), not counted as one of the 2 emergencies;
+   *  - '' : Varun takes the mark back.
+   * The leave days themselves still count in the month's leaves as before.
+   */
+  var EXC_LABEL = { proof: 'Original proof seen', accident: 'Accident / real emergency' };
+  function markLeaveException(ctx, actor, id, kind, note) {
+    return ctx.env.withLock(function () {
+      boss(actor);
+      var r = H.find(ctx, 'LeaveRequests', id);
+      if (!r) H.fail('NOT_FOUND', 'Leave not found.');
+      if (kind !== 'proof' && kind !== 'accident' && kind !== '') H.fail('VALIDATION', 'Choose proof or accident.');
+      if (kind === '' && actor.role !== 'owner') H.fail('FORBIDDEN', 'Only Varun can take this back.');
+      need(note, kind === 'proof' ? 'Write what proof you saw (e.g. doctor\u2019s prescription, report).' : 'Write what happened.');
+      if (H.lockedMonths(ctx)[Cal.monthKey(r.dates[0])]) H.fail('LOCKED', 'This month is locked.');
+      if ((r.noticeException || '') === kind) H.fail('VALIDATION', 'Already marked so.');
+      var person = H.find(ctx, 'People', r.personId), first = r.dates[0], rule = Leave.noticeRule(first);
+      if (kind && !rule.proofNoticeHours) H.fail('VALIDATION', 'These exceptions start on 1 Dec 2026. Before that, Varun removes a violation directly.');
+      var patch = { noticeException: kind, exceptionBy: kind ? actor.id : '', exceptionAt: kind ? ctx.now : '', exceptionNote: String(note).trim() };
+      if (r.status !== H.ABSENT) {
+        if (kind === 'proof') {
+          if (r.noticeException === 'accident') H.fail('VALIDATION', 'Already marked as an accident / real emergency.');
+          if (r.type !== 'Unannounced') H.fail('VALIDATION', 'This leave is not unannounced; nothing to excuse.');
+          if (['Sick', 'Family emergency'].indexOf(r.reasonCode) === -1) H.fail('VALIDATION', 'Only for an illness or a family emergency.');
+          if (!(Number(r.noticeHours) >= rule.proofNoticeHours)) H.fail('VALIDATION', 'Informed less than ' + rule.proofNoticeHours + ' hour before duty: the proof rule does not apply. Use "Accident / real emergency" only for a real one.');
+        }
+        var ev = H.evaluate(ctx, person, { kind: r.kind, dates: r.dates, halfStart: r.halfStart, reasonCode: r.reasonCode, reasonText: r.reasonText || '-', extremeEmergency: r.extremeEmergency },
+          r.id, { at: r.noticeAt || r.submittedAt, had: r.dates, exception: kind });
+        if (!ev.valid) H.fail('BLOCKED', (ev.reasons || []).join(' '));
+        patch.type = ev.type; patch.emergencyNo = ev.emergencyNo; patch.penaltyEmergency = ev.penaltyEmergency;
+      } else if (kind === 'proof') H.fail('VALIDATION', 'Absent without informing: the proof rule needs the leave to be informed at least 1 hour before duty.');
+      patch.history = H.hist(r.history, [{ at: ctx.now, by: actor.id, action: kind ? 'exception ' + kind : 'exception removed', note: String(note).trim() }]);
+      ctx.db.update('LeaveRequests', id, patch);
+      H.syncLeaveViolations(ctx, r.personId);
+      var what = kind ? EXC_LABEL[kind] : 'Exception taken back';
+      H.notify(ctx, r.personId, 'leave', what, H.niceDates(r.dates) + ': ' + String(note).trim(), id);
+      H.byRole(ctx, 'owner').concat(H.byRole(ctx, 'manager')).forEach(function (m) { if (m.id !== actor.id) H.notify(ctx, m.id, 'leave', what + ': ' + (person ? person.name : ''), H.niceDates(r.dates) + ': ' + String(note).trim(), id); });
+      H.audit(ctx, actor.id, 'leave.exception', id, { kind: kind, note: String(note).trim() });
+      return { id: id, type: patch.type || r.type, noticeException: kind };
+    });
+  }
   function restoreViolation(ctx, actor, id, note) {
     return ctx.env.withLock(function () {
       owner(actor);
@@ -172,14 +217,14 @@
       // The notice for the first day was given when the request was first sent (or when the recorded call was made).
       // Changing the end, the reason or the kind does not make that day a late request.
       var sameStart = Array.isArray(input.dates) && input.dates.slice().sort()[0] === r.dates[0];
-      var keep = sameStart ? { at: r.noticeAt || r.submittedAt, had: r.dates } : { had: r.dates };
+      var keep = sameStart ? { at: r.noticeAt || r.submittedAt, had: r.dates, exception: r.noticeException || '' } : { had: r.dates };
       var ev = H.requestLimit(ctx, person, actor, H.evaluate(ctx, person, input, id, keep), id);
       if (ev.decision === 'blocked') H.fail('BLOCKED', ev.reasons.join(' '));
       // Handoff Part 6: an edit after approval goes back to pending. It is never approved again by the system.
       if (r.status === 'Approved' && ev.decision === 'auto') { ev.decision = 'aakash'; ev.reasons = ['Edited after approval.']; }
       // Violations that came from the old version are withdrawn; the new version earns its own.
       var patch = { kind: input.kind, dates: ev.dates, halfStart: input.halfStart || '', reasonCode: input.reasonCode, reasonText: String(input.reasonText).trim(),
-        submittedAt: ctx.now, noticeAt: keep.at || '', type: ev.type, noticeHours: ev.noticeHours, run: ev.run, route: ev.decision, status: H.STATUS_FOR[ev.decision],
+        submittedAt: ctx.now, noticeAt: keep.at || '', noticeException: keep.exception || '', type: ev.type, noticeHours: ev.noticeHours, run: ev.run, route: ev.decision, status: H.STATUS_FOR[ev.decision],
         approvals: ev.decision === 'special' ? { aakash: '', varun: '' } : {}, extremeEmergency: !!input.extremeEmergency, emergencyNo: ev.emergencyNo,
         penaltyEmergency: ev.penaltyEmergency, restrictionViolation: ev.restrictionViolation, decidedAt: '', decidedBy: '', decisionReason: '',
         history: H.hist(r.history, [{ at: ctx.now, by: actor.id, action: 'edited', from: { first: r.dates[0], last: r.dates[r.dates.length - 1], days: r.dates.length, kind: r.kind, status: r.status } }]) };
@@ -468,7 +513,7 @@
     };
   }
 
-  var api = { DEFAULT_GRACE: DEFAULT_GRACE, graceTable: graceTable, recordIncident: recordIncident, disputeViolation: disputeViolation, decideDispute: decideDispute, removeViolation: removeViolation, restoreViolation: restoreViolation,
+  var api = { DEFAULT_GRACE: DEFAULT_GRACE, graceTable: graceTable, recordIncident: recordIncident, disputeViolation: disputeViolation, decideDispute: decideDispute, removeViolation: removeViolation, restoreViolation: restoreViolation, markLeaveException: markLeaveException,
     editLeave: editLeave, overrideLeave: overrideLeave, savePerson: savePerson, setPay: setPay, saveRule: saveRule, saveRestriction: saveRestriction,
     setSetting: setSetting, setShopPoint: setShopPoint, getSettings: getSettings };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

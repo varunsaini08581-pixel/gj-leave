@@ -220,6 +220,9 @@ New manuals: Team Manual (9 pages) and Owner Manual (6 pages) replace the staff 
 ### 22 Nov 2026, 13:18 IST
 Owner decisions of 22 Nov built: Sunday hours, direct violation removal, fixing wrong taps; recountAllDays for the editor. 472 tests.
 
+### 24 Nov 2026, 04:13 IST
+Owner 24 Nov 2026 - leave notice rules from 1 Dec 2026 (a new rule starts only with a new month). Leave.CFG.noticeFrom: from 2026-12-01 the emergency notice is 2 hours before duty (was 3; November keeps 3). Ill / family emergency informed 1 to 2 hours before duty: unannounced (violation) until Aakash or Varun taps "Original proof seen" on Staff leaves (original doctor's report / prescription) - then it is an emergency leave, numbered with the month's emergencies, and the unannounced violation is withdrawn. "Accident / real emergency": a full exception - type Exception, no notice rule, no violation, not one of the 2 emergencies; also clears the absent-no-request violation of a day absent without a message. Only Varun takes a mark back. Both marks need a note, refuse days before 1 Dec, and keep through an edit with the same first day. New LeaveRequests columns noticeException, exceptionBy, exceptionAt, exceptionNote (added by setupOrUpgrade). Server version 10. Tests: test/owner-rules-24nov.test.js (4). Suite 465 pass, the 2 known failures (round6 M4c, sim-round8 notice edges) unchanged.
+
 ## Assumptions made in code (to show the owner together, not blocking)
 1. Per-day clash also covers "Going out" and planned late/early. Flagged to the owner twice, no objection.
 2. Auto violations for a leave (unannounced / 3rd+ emergency / restricted period) are recorded when the leave is GRANTED, not when it is only requested.

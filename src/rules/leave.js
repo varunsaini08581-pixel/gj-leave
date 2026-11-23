@@ -15,15 +15,28 @@
     emergencyNoticeHours: 3,
     autoNoticeHours: 48,
     autoMaxDays: 2,
-    specialAboveDays: 3       // more than 3 days in a row = Aakash AND Varun
+    specialAboveDays: 3,      // more than 3 days in a row = Aakash AND Varun
+    // Owner, 24 Nov 2026, from 1 Dec 2026 (a new rule starts only with a new month): the emergency notice is 2 hours
+    // before duty (was 3). Ill / family emergency informed 1 to 2 hours before duty: still unannounced, until Aakash or
+    // Varun sees the ORIGINAL proof (doctor's report / prescription) and marks it - then it counts as an emergency.
+    // An accident or a real emergency is a full exception (marked by Aakash or Varun): no notice rule, no violation.
+    noticeFrom: [{ from: '2026-12-01', emergencyNoticeHours: 2, proofNoticeHours: 1 }]
   };
 
+  /** The notice hours in force on a leave day (YYYY-MM-DD; none = the base rule). */
+  function noticeRule(day, cfg) {
+    cfg = cfg || CFG;
+    var r = { emergencyNoticeHours: cfg.emergencyNoticeHours, proofNoticeHours: 0 };
+    (cfg.noticeFrom || []).forEach(function (x) { if (day && day >= x.from) r = { emergencyNoticeHours: x.emergencyNoticeHours, proofNoticeHours: x.proofNoticeHours || 0 }; });
+    return r;
+  }
+
   /** submittedAt and dutyStartAt are server-time epoch milliseconds. */
-  function noticeType(submittedAt, dutyStartAt, cfg) {
+  function noticeType(submittedAt, dutyStartAt, cfg, day) {
     cfg = cfg || CFG;
     var hours = (dutyStartAt - submittedAt) / 3600000;
     if (hours >= cfg.regularNoticeHours) return 'Regular';
-    if (hours >= cfg.emergencyNoticeHours) return 'Emergency';
+    if (hours >= noticeRule(day, cfg).emergencyNoticeHours) return 'Emergency';
     return 'Unannounced'; // less than 3 hours, or after duty start = violation
   }
 
@@ -148,7 +161,7 @@
     return { decision: 'auto', reasons: ['Will be auto-approved.'] };
   }
 
-  var api = { CFG: CFG, noticeType: noticeType, monthQuota: monthQuota, runLength: runLength, route: route,
+  var api = { CFG: CFG, noticeType: noticeType, noticeRule: noticeRule, monthQuota: monthQuota, runLength: runLength, route: route,
     emergencyStatus: emergencyStatus, isPenaltyEmergency: isPenaltyEmergency, checkRestrictions: checkRestrictions };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GJLeave = api;

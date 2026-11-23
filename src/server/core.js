@@ -355,7 +355,13 @@
     var dutyStartAt = toMs(firstDay, dutyOn(ctx, person, firstDay).start);
     var submittedAt = (opts && opts.at) || ctx.now;
     var noticeHours = (dutyStartAt - submittedAt) / 3600000;
-    var type = Leave.noticeType(submittedAt, dutyStartAt);
+    var type = Leave.noticeType(submittedAt, dutyStartAt, null, firstDay);
+    var nRule = Leave.noticeRule(firstDay);
+    // Owner 24 Nov 2026: an exception Aakash or Varun marked on the request (original proof seen / accident) changes its type.
+    var exc = opts && opts.exception;
+    if (exc === 'accident') type = 'Exception';
+    else if (exc === 'proof' && type === 'Unannounced') type = 'Emergency';
+    var proofWindow = type === 'Unannounced' && nRule.proofNoticeHours > 0 && noticeHours >= nRule.proofNoticeHours;
 
     var people = peopleMap(ctx);
     var clash = Clash.checkRequest({ person: person.name, dates: dates, extremeEmergency: !!input.extremeEmergency }, people, approvedAway(ctx, exceptId), rules(ctx));
@@ -398,7 +404,8 @@
     if (restr.blocked) routed.reasons = restr.hits.map(function (h) { return h.message; });
 
     var warnings = [];
-    if (type === 'Unannounced') warnings.push('Less than 3 hours notice: this is an unannounced leave and counts as 1 violation.');
+    if (type === 'Unannounced') warnings.push('Less than ' + nRule.emergencyNoticeHours + ' hours notice: this is an unannounced leave and counts as 1 violation.');
+    if (proofWindow) warnings.push('Ill, or a sudden family problem? Give the ORIGINAL proof (doctor\u2019s report or prescription) to Aakash. When he marks it, this counts as an emergency leave and the violation is removed.');
     if (penaltyEmergency) warnings.push('This is emergency no. ' + emergencyNo + ' this month: 1 violation, and it is not a free leave.');
     if (restr.violations) warnings.push(restr.hits[0].message);
     if (worst.daysAboveQuota > 0 && !person.noQuota) warnings.push('Above the 5 free leaves ' + (worst === quota ? 'this month' : 'in the second month') + ' by ' + worst.daysAboveQuota + '.');
@@ -422,7 +429,7 @@
     return {
       valid: true, decision: routed.decision, reasons: routed.reasons, warnings: warnings,
       dates: dates, type: type, noticeHours: Math.round(noticeHours * 10) / 10, run: run, submittedAt: submittedAt,
-      emergencyNo: emergencyNo, penaltyEmergency: penaltyEmergency, restrictionViolation: restr.violations > 0,
+      emergencyNo: emergencyNo, penaltyEmergency: penaltyEmergency, restrictionViolation: restr.violations > 0, proofWindow: proofWindow,
       quota: person.noQuota ? null : { total: worst.total, left: worst.left, daysAboveQuota: worst.daysAboveQuota }
     };
   }
@@ -531,7 +538,7 @@
       // Dated on the first day of the leave that is in an open month and not a closed day. No such day: nothing to record.
       var on = firstOpen(r.dates);
       if (!on || Cal.asOn(who, on).noApproval) return;
-      if (r.status === ABSENT) { wanted[r.id + '|absent-no-request'] = on; return; }
+      if (r.status === ABSENT) { if (r.noticeException !== 'accident') wanted[r.id + '|absent-no-request'] = on; return; }
       if (!GRANTED[r.status] || r.route === 'system' || r.route === 'override') return;
       if (r.type === 'Unannounced') wanted[r.id + '|unannounced-leave'] = on;
       if (r.penaltyEmergency) wanted[r.id + '|emergency-beyond-2'] = on;

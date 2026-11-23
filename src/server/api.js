@@ -14,8 +14,9 @@
   var Views = (typeof require !== 'undefined') ? require('./views.js') : root.GJViews;
 
   var MIN_CLIENT_VERSION = 1; // version gate: an old cached app must update before it can do anything
-  var SERVER_VERSION = 9;     // goes up with every server release; the phone shows it under More
+  var SERVER_VERSION = 10;    // goes up with every server release; the phone shows it under More
   var Schema = (typeof require !== 'undefined') ? require('./schema.js') : root.GJSchema;
+  var Leave = (typeof require !== 'undefined') ? require('../rules/leave.js') : root.GJLeave;
 
   function leaveView(r, names, viewer) {
     var own = r.personId === viewer.id, boss = viewer.role !== 'staff';
@@ -26,6 +27,7 @@
       v.reasonCode = r.reasonCode; v.reasonText = r.reasonText; v.submittedAt = r.submittedAt; v.route = r.route;
       v.approvals = r.approvals; v.decisionReason = r.decisionReason; v.enteredBy = r.enteredBy ? names[r.enteredBy] : '';
       v.history = r.history; v.run = r.run; v.noticeHours = r.noticeHours;
+      v.noticeException = r.noticeException || ''; v.exceptionNote = r.exceptionNote || ''; v.proofRuleHours = Leave.noticeRule(r.dates[0]).proofNoticeHours;
       if (r.route === 'special' && /^Special/.test(r.status)) v.waitingFor = [r.approvals.aakash === 'yes' ? '' : 'Aakash', r.approvals.varun === 'yes' ? '' : 'Varun'].filter(Boolean).join(' and ');
     }
     return v;
@@ -182,6 +184,7 @@
     disputeViolation: function (ctx, actor, a) { return Admin.disputeViolation(ctx, actor, a.id, a.text); },
     decideDispute: function (ctx, actor, a) { return Admin.decideDispute(ctx, actor, a.id, !!a.uphold, a.note); },
     removeViolation: function (ctx, actor, a) { return Admin.removeViolation(ctx, actor, a.id, a.note); },
+    markLeaveException: function (ctx, actor, a) { return Admin.markLeaveException(ctx, actor, a.id, a.kind == null ? '' : String(a.kind), a.note); },
     restoreViolation: function (ctx, actor, a) { return Admin.restoreViolation(ctx, actor, a.id, a.note); },
     undoCheckIn: function (ctx, actor, a) { return Att.undoCheckIn(ctx, actor, a); },
     /** Owner: every violation of a month, active and removed, to remove or put back. */

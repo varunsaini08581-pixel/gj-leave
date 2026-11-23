@@ -83,7 +83,7 @@
     var p = H.find(ctx, 'People', r.personId), out = { ruleResult: [], awayToo: [], month: null };
     if (!p) return out;
     try {
-      var ev = H.evaluate(ctx, p, { kind: r.kind, dates: r.dates, halfStart: r.halfStart, reasonCode: r.reasonCode, reasonText: r.reasonText || '-', extremeEmergency: r.extremeEmergency }, r.id, { at: r.submittedAt });
+      var ev = H.evaluate(ctx, p, { kind: r.kind, dates: r.dates, halfStart: r.halfStart, reasonCode: r.reasonCode, reasonText: r.reasonText || '-', extremeEmergency: r.extremeEmergency }, r.id, { at: r.submittedAt, exception: r.noticeException || '' });
       out.ruleResult = (ev.reasons || []).concat(ev.warnings || []);
     } catch (e) { out.ruleResult = []; }
     var map = H.peopleMap(ctx), away = H.approvedAway(ctx, r.id), seen = {};

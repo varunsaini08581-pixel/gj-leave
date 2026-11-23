@@ -242,6 +242,19 @@
   V.enter = function () { leaveFor('Enter leave for staff', 'Use this when the app was down or the person called. Every rule still applies.', 'submitLeave', false); };
   V.override = function () { leaveFor('Override a rule', 'Only you can do this. It skips the clash and restriction rules, is logged, and shows in the month report.', 'overrideLeave', true); };
 
+  // Owner 24 Nov 2026 (from 1 Dec 2026): excuse a late-informed leave. Proof: ill / family emergency informed 1-2 hours before
+  // duty with the ORIGINAL proof seen = emergency leave. Accident / real emergency = no violation at all (also for an absence).
+  function excButtons(r, why) {
+    var btns = [], mark = function (kind, msg) { return function () { return run(api('markLeaveException', { id: r.id, kind: kind, note: why.value }), msg).then(function () { V.leaves(); }); }; };
+    var unannounced = r.type === 'Unannounced' || /^Absent/.test(r.status);
+    if (!r.proofRuleHours && !r.noticeException) return null; // the rules of 1 Dec 2026 on only
+    if (!r.noticeException && r.type === 'Unannounced' && !/^Absent/.test(r.status) && r.proofRuleHours && (r.reasonCode === 'Sick' || r.reasonCode === 'Family emergency') && r.noticeHours >= r.proofRuleHours)
+      btns.push(A.confirmButton('Original proof seen', 'good', 'Tap again: counts as an emergency leave, the violation is removed', mark('proof', 'Marked: original proof seen.')));
+    if (r.noticeException !== 'accident' && (unannounced || r.noticeException === 'proof'))
+      btns.push(A.confirmButton('Accident / real emergency', '', 'Tap again: no notice rule and no violation for this leave', mark('accident', 'Marked as an exception.')));
+    if (r.noticeException && state.me.role === 'owner') btns.push(A.confirmButton('Take the mark back', 'danger', 'Tap again to take it back', mark('', 'Taken back.')));
+    return btns.length ? h('div', { class: 'btns' }, btns) : null;
+  }
   // ---------- staff leaves: cancel or shorten (Aakash / Varun) ----------
   V.leaves = function () {
     run(api('staffLeaves')).then(function (list) {
@@ -254,7 +267,9 @@
         var running = r.dates[0] < today && r.dates[r.dates.length - 1] >= today, over = r.dates[r.dates.length - 1] < today;
         cards.push(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('strong', {}, r.name), A.statusChip(r.status, r.waitingFor)]),
           h('p', {}, A.niceDates(r.dates) + (r.kind === 'half' ? ' · half day ' + r.halfStart : '') + ' · ' + r.type),
-          h('p', { class: 'muted' }, r.reasonCode + ': ' + r.reasonText + (r.enteredBy ? ' · entered by ' + r.enteredBy : '')), why,
+          h('p', { class: 'muted' }, r.reasonCode + ': ' + r.reasonText + (r.enteredBy ? ' · entered by ' + r.enteredBy : '')),
+          r.noticeException ? h('p', {}, h('span', { class: 'chip green' }, (r.noticeException === 'proof' ? 'Original proof seen' : 'Accident / real emergency: no violation') + (r.exceptionNote ? ' · ' + r.exceptionNote : ''))) : null, why,
+          excButtons(r, why),
           h('div', { class: 'btns' }, A.confirmButton(running ? 'End this leave today' : over ? 'Cancel this past leave' : 'Cancel this leave', 'danger',
             running ? 'Tap again: the days already taken stay, the rest is given back' : 'Tap again to cancel ' + A.niceDates(r.dates) + ' for ' + r.name,
             function () { return run(api('cancelLeave', { id: r.id, reason: why.value })).then(function (x) { A.toast(x.dates ? 'Shortened to ' + A.niceDates(x.dates) + '.' : 'Cancelled.'); V.leaves(); }); }))]));
