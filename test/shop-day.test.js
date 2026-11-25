@@ -1,3 +1,4 @@
+require('./out-photo.js');
 // A full shop day through the real entry point (Api.handle) on the Sheet store with the read cache,
 // the way doPost runs it. Every reply a staff phone receives is scanned for salary data.
 const test = require('node:test');

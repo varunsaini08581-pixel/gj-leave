@@ -1,3 +1,4 @@
+require('./out-photo.js');
 // Round 8 reproducers (full shop-day / shop-month simulation). Every test here is written to FAIL on the current code,
 // for the reason given in round8.md under the same number. Extracted from the big simulations so each stands alone.
 // Everything goes through Api.handle on the Sheet store with the cache, the way doPost does, and Jobs.run for the timed jobs.

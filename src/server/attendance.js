@@ -197,20 +197,7 @@
       var person = H.find(ctx, 'People', actor.id), date = H.today(ctx);
       if (punchesToday(ctx, actor.id, date, 'in').length) H.fail('BLOCKED', 'You have already checked in today.');
       var day = expectedDay(ctx, person, date);
-      var flag = [];
-      var distance = '';
-      var shop = setting(ctx, 'shopPoint');
-      var num = function (v, max) { return typeof v === 'number' && isFinite(v) && Math.abs(v) <= max; };
-      var located = num(a.lat, 90) && num(a.lng, 180);
-      if (!located) { a.lat = ''; a.lng = ''; }               // anything that is not a real reading is "no location"
-      if (!(typeof a.accuracy === 'number' && isFinite(a.accuracy) && a.accuracy >= 0)) a.accuracy = '';
-      if (shop && located) {
-        var pt = null; try { pt = JSON.parse(shop); } catch (e) { pt = null; } // a cell damaged by hand must not stop every check-in
-        if (pt && typeof pt.lat === 'number' && typeof pt.lng === 'number') {
-          distance = distanceM(pt.lat, pt.lng, a.lat, a.lng);
-          if (distance > SHOP_RADIUS_M) flag.push('outside-shop-area');
-        } else flag.push('shop-location-not-set');
-      } else if (shop) flag.push('no-location');
+      var where = placeOf(ctx, a), flag = where.flag, distance = where.distance;
       if (day.fullLeave || Cal.isRosterOff(person, date) || H.closedSet(ctx)[date]) flag.push('off-day');
       var punch = { id: ctx.env.randomId(), personId: actor.id, date: date, kind: 'in', at: ctx.now, photoId: a.photoId || '',
         lat: a.lat === undefined ? '' : a.lat, lng: a.lng === undefined ? '' : a.lng, accuracy: a.accuracy === undefined ? '' : a.accuracy,
@@ -232,7 +219,25 @@
     });
   }
 
-  function checkOut(ctx, actor) {
+  /** Where a check-in or check-out photo was taken: cleans the phone's reading and compares it with the shop point. */
+  function placeOf(ctx, a) {
+    var flag = [], distance = '';
+    var shop = setting(ctx, 'shopPoint');
+    var num = function (v, max) { return typeof v === 'number' && isFinite(v) && Math.abs(v) <= max; };
+    var located = num(a.lat, 90) && num(a.lng, 180);
+    if (!located) { a.lat = ''; a.lng = ''; }               // anything that is not a real reading is "no location"
+    if (!(typeof a.accuracy === 'number' && isFinite(a.accuracy) && a.accuracy >= 0)) a.accuracy = '';
+    if (shop && located) {
+      var pt = null; try { pt = JSON.parse(shop); } catch (e) { pt = null; } // a cell damaged by hand must not stop every check-in
+      if (pt && typeof pt.lat === 'number' && typeof pt.lng === 'number') {
+        distance = distanceM(pt.lat, pt.lng, a.lat, a.lng);
+        if (distance > SHOP_RADIUS_M) flag.push('outside-shop-area');
+      } else flag.push('shop-location-not-set');
+    } else if (shop) flag.push('no-location');
+    return { flag: flag, distance: distance };
+  }
+
+  function checkOut(ctx, actor, a) {
     return ctx.env.withLock(function () {
       var person = H.find(ctx, 'People', actor.id), date = H.today(ctx);
       if (!punchesToday(ctx, actor.id, date, 'in').length) H.fail('BLOCKED', 'Check in first.');
@@ -240,13 +245,21 @@
       var open = ctx.db.rows('Outings').filter(function (o) { return o.personId === actor.id && o.date === date && o.status === 'Approved'; })[0];
       if (open) H.fail('BLOCKED', 'You are marked as out. Tap I’m back first.');
       var day = expectedDay(ctx, person, date);
-      var punch = { id: ctx.env.randomId(), personId: actor.id, date: date, kind: 'out', at: ctx.now, photoId: '', lat: '', lng: '',
-        accuracy: '', distance: '', deviceId: actor.deviceId || '', flag: '', note: '' };
+      a = a || {};
+      var where = placeOf(ctx, a);
+      var punch = { id: ctx.env.randomId(), personId: actor.id, date: date, kind: 'out', at: ctx.now, photoId: a.photoId || '', lat: a.lat === undefined ? '' : a.lat,
+        lng: a.lng === undefined ? '' : a.lng, accuracy: a.accuracy === undefined ? '' : a.accuracy, distance: where.distance, deviceId: actor.deviceId || '', flag: where.flag.join(','), note: '' };
       ctx.db.insert('Punches', punch);
+      // A check-out away from the shop (or with the location switched off) is told to Aakash and Varun at once, with the photo to look at.
+      if (where.flag.indexOf('outside-shop-area') !== -1 || where.flag.indexOf('no-location') !== -1)
+        ctx.db.rows('People').filter(function (m) { return m.active !== false && (m.role === 'manager' || m.role === 'owner'); }).forEach(function (m) {
+          H.notify(ctx, m.id, 'checkout', 'Check-out away from the shop: ' + person.name,
+            (where.distance !== '' ? 'About ' + where.distance + ' m from the shop.' : 'The phone gave no location.') + ' Look at the check-out photo in "Today at GJ".', punch.id);
+        });
       var now = nowMin(ctx), early = uncovered(now, day.end, day.win);
       recountDay(ctx, actor.id, date);
       H.audit(ctx, actor.id, 'punch.out', punch.id, { early: Math.max(0, early) });
-      return { id: punch.id, at: ctx.now, earlyMinutes: Math.max(0, early) };
+      return { id: punch.id, at: ctx.now, earlyMinutes: Math.max(0, early), flag: punch.flag, distance: where.distance };
     });
   }
 

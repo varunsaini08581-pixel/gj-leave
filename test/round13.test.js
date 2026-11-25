@@ -1,3 +1,4 @@
+require('./out-photo.js');
 // Round 13: rules and counting over the whole life of a record (what is changed AFTERWARDS), commit b471950, server version 9, schema 4.
 // Every test states what must hold and FAILS on the code as reviewed, for the reason in its name.
 // Everything is driven through Api.handle on the Sheet store (fake Sheet + read cache), the way doPost does it, and through Jobs.run.

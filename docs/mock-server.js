@@ -2137,20 +2137,7 @@
       var person = H.find(ctx, 'People', actor.id), date = H.today(ctx);
       if (punchesToday(ctx, actor.id, date, 'in').length) H.fail('BLOCKED', 'You have already checked in today.');
       var day = expectedDay(ctx, person, date);
-      var flag = [];
-      var distance = '';
-      var shop = setting(ctx, 'shopPoint');
-      var num = function (v, max) { return typeof v === 'number' && isFinite(v) && Math.abs(v) <= max; };
-      var located = num(a.lat, 90) && num(a.lng, 180);
-      if (!located) { a.lat = ''; a.lng = ''; }               // anything that is not a real reading is "no location"
-      if (!(typeof a.accuracy === 'number' && isFinite(a.accuracy) && a.accuracy >= 0)) a.accuracy = '';
-      if (shop && located) {
-        var pt = null; try { pt = JSON.parse(shop); } catch (e) { pt = null; } // a cell damaged by hand must not stop every check-in
-        if (pt && typeof pt.lat === 'number' && typeof pt.lng === 'number') {
-          distance = distanceM(pt.lat, pt.lng, a.lat, a.lng);
-          if (distance > SHOP_RADIUS_M) flag.push('outside-shop-area');
-        } else flag.push('shop-location-not-set');
-      } else if (shop) flag.push('no-location');
+      var where = placeOf(ctx, a), flag = where.flag, distance = where.distance;
       if (day.fullLeave || Cal.isRosterOff(person, date) || H.closedSet(ctx)[date]) flag.push('off-day');
       var punch = { id: ctx.env.randomId(), personId: actor.id, date: date, kind: 'in', at: ctx.now, photoId: a.photoId || '',
         lat: a.lat === undefined ? '' : a.lat, lng: a.lng === undefined ? '' : a.lng, accuracy: a.accuracy === undefined ? '' : a.accuracy,
@@ -2172,7 +2159,25 @@
     });
   }
 
-  function checkOut(ctx, actor) {
+  /** Where a check-in or check-out photo was taken: cleans the phone's reading and compares it with the shop point. */
+  function placeOf(ctx, a) {
+    var flag = [], distance = '';
+    var shop = setting(ctx, 'shopPoint');
+    var num = function (v, max) { return typeof v === 'number' && isFinite(v) && Math.abs(v) <= max; };
+    var located = num(a.lat, 90) && num(a.lng, 180);
+    if (!located) { a.lat = ''; a.lng = ''; }               // anything that is not a real reading is "no location"
+    if (!(typeof a.accuracy === 'number' && isFinite(a.accuracy) && a.accuracy >= 0)) a.accuracy = '';
+    if (shop && located) {
+      var pt = null; try { pt = JSON.parse(shop); } catch (e) { pt = null; } // a cell damaged by hand must not stop every check-in
+      if (pt && typeof pt.lat === 'number' && typeof pt.lng === 'number') {
+        distance = distanceM(pt.lat, pt.lng, a.lat, a.lng);
+        if (distance > SHOP_RADIUS_M) flag.push('outside-shop-area');
+      } else flag.push('shop-location-not-set');
+    } else if (shop) flag.push('no-location');
+    return { flag: flag, distance: distance };
+  }
+
+  function checkOut(ctx, actor, a) {
     return ctx.env.withLock(function () {
       var person = H.find(ctx, 'People', actor.id), date = H.today(ctx);
       if (!punchesToday(ctx, actor.id, date, 'in').length) H.fail('BLOCKED', 'Check in first.');
@@ -2180,13 +2185,21 @@
       var open = ctx.db.rows('Outings').filter(function (o) { return o.personId === actor.id && o.date === date && o.status === 'Approved'; })[0];
       if (open) H.fail('BLOCKED', 'You are marked as out. Tap I’m back first.');
       var day = expectedDay(ctx, person, date);
-      var punch = { id: ctx.env.randomId(), personId: actor.id, date: date, kind: 'out', at: ctx.now, photoId: '', lat: '', lng: '',
-        accuracy: '', distance: '', deviceId: actor.deviceId || '', flag: '', note: '' };
+      a = a || {};
+      var where = placeOf(ctx, a);
+      var punch = { id: ctx.env.randomId(), personId: actor.id, date: date, kind: 'out', at: ctx.now, photoId: a.photoId || '', lat: a.lat === undefined ? '' : a.lat,
+        lng: a.lng === undefined ? '' : a.lng, accuracy: a.accuracy === undefined ? '' : a.accuracy, distance: where.distance, deviceId: actor.deviceId || '', flag: where.flag.join(','), note: '' };
       ctx.db.insert('Punches', punch);
+      // A check-out away from the shop (or with the location switched off) is told to Aakash and Varun at once, with the photo to look at.
+      if (where.flag.indexOf('outside-shop-area') !== -1 || where.flag.indexOf('no-location') !== -1)
+        ctx.db.rows('People').filter(function (m) { return m.active !== false && (m.role === 'manager' || m.role === 'owner'); }).forEach(function (m) {
+          H.notify(ctx, m.id, 'checkout', 'Check-out away from the shop: ' + person.name,
+            (where.distance !== '' ? 'About ' + where.distance + ' m from the shop.' : 'The phone gave no location.') + ' Look at the check-out photo in "Today at GJ".', punch.id);
+        });
       var now = nowMin(ctx), early = uncovered(now, day.end, day.win);
       recountDay(ctx, actor.id, date);
       H.audit(ctx, actor.id, 'punch.out', punch.id, { early: Math.max(0, early) });
-      return { id: punch.id, at: ctx.now, earlyMinutes: Math.max(0, early) };
+      return { id: punch.id, at: ctx.now, earlyMinutes: Math.max(0, early), flag: punch.flag, distance: where.distance };
     });
   }
 
@@ -3359,13 +3372,24 @@
     }) };
   }
 
-  /** Today's check-in photos: visible to all staff, the owner and the manager. */
-  function todayAtGJ(ctx, actor) {
+  /** Today's check-in photos: visible to all staff, the owner and the manager. Aakash and Varun can look at an earlier day. */
+  function todayAtGJ(ctx, actor, day) {
     var date = H.today(ctx), names = {};
+    if (day !== undefined && day !== null && day !== '') {
+      boss(actor || { role: 'staff' });
+      if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day > date) H.fail('BLOCKED', 'Choose a day up to today.');
+      date = day;
+    }
     ctx.db.rows('People').forEach(function (p) { names[p.id] = p.name; });
-    // fullId: the full photo, only for those who may already open it (Varun, Aakash, the person himself).
-    return ctx.db.rows('Punches').filter(function (x) { return x.date === date && x.kind === 'in'; })
-      .map(function (x) { return { name: names[x.personId], at: x.at, photoId: x.thumbId, fullId: x.photoId && actor && (actor.role !== 'staff' || actor.id === x.personId) ? x.photoId : '' }; });
+    var punches = ctx.db.rows('Punches').filter(function (x) { return x.date === date; });
+    // fullId / outPhotoId: the full photos, only for those who may already open them (Varun, Aakash, the person himself).
+    var sees = function (x) { return !!actor && (actor.role !== 'staff' || actor.id === x.personId); };
+    return punches.filter(function (x) { return x.kind === 'in'; }).map(function (x) {
+      var out = punches.filter(function (o) { return o.kind === 'out' && o.personId === x.personId; })[0], mine = sees(x);
+      return { name: names[x.personId], at: x.at, photoId: x.thumbId || (mine ? x.photoId : ''), fullId: x.photoId && mine ? x.photoId : '',
+        outAt: out ? out.at : '', outPhotoId: out && out.photoId && mine ? out.photoId : '', outFlag: out && mine ? out.flag || '' : '', outDistance: out && mine ? out.distance : '',
+        outBy: out && mine ? out.enteredBy || '' : '' };
+    });
   }
 
   /** Month grid by group, with roster Sundays, restrictions and clash-risk days. */
@@ -3831,7 +3855,7 @@
     undoCheckOut: function (ctx, actor, a) { return Att.undoCheckOut(ctx, actor, a); },
     cancelShort: function (ctx, actor, a) { return Att.cancelShort(ctx, actor, a.id); },
     keepAbsent: function (ctx, actor, a) { return Att.keepAbsent(ctx, actor, a.id); },
-    checkOut: function (ctx, actor) { return Att.checkOut(ctx, actor); },
+    checkOut: function (ctx, actor, a) { return Att.checkOut(ctx, actor, { lat: a.lat, lng: a.lng, accuracy: a.accuracy, photoId: a.photoId }); },
     goingOut: function (ctx, actor, a) { return Att.goingOut(ctx, actor, a); },
     decideOuting: function (ctx, actor, a) { return Att.decideOuting(ctx, actor, a.id, !!a.approve, a.reason); },
     imBack: function (ctx, actor, a) { return Att.imBack(ctx, actor, a.id); },
@@ -3937,7 +3961,7 @@
     setSetting: function (ctx, actor, a) { return Admin.setSetting(ctx, actor, a.key, a.value); },
     setShopPoint: function (ctx, actor, a) { return Admin.setShopPoint(ctx, actor, a.samples); },
     board: function (ctx, actor) { return Views.board(ctx, actor); },
-    todayAtGJ: function (ctx, actor) { return Views.todayAtGJ(ctx, actor); },
+    todayAtGJ: function (ctx, actor, a) { return Views.todayAtGJ(ctx, actor, a && a.date); },
     calendar: function (ctx, actor, a) { return Views.calendar(ctx, actor, a.month); },
     myRestrictions: function (ctx, actor) { return Views.myRestrictions(ctx, actor); },
     monthReport: function (ctx, actor, a) { return Views.monthReport(ctx, actor, a.month); },
@@ -3981,6 +4005,16 @@
       var stamp = Core._.today(ctx) + '_' + actor.id + '_' + ctx.now;
       // Full photo: private Drive folder. Thumbnail: a small cell in the Thumbs tab (no second Drive file).
       return { lat: a.lat, lng: a.lng, accuracy: a.accuracy, dress: a.dress, thumb: a.thumb, photoId: ctx.env.savePhoto(stamp + '.jpg', a.photo), thumbId: 't_' + ctx.env.randomId() };
+    },
+    // Owner, 25 Nov 2026: the check-out needs a photo too (proof of where and when the day was ended).
+    checkOut: function (ctx, actor, a) {
+      if (!a.photo) throw err('UPDATE', 'Please update the app: close it and open it again.');
+      if (typeof a.photo !== 'string' || a.photo.length > 900000) throw err('BLOCKED', 'The photo is too large. Please try again.');
+      if (!JPEG.test(a.photo)) throw err('BLOCKED', 'The photo could not be read. Please take it again.');
+      var date = Core._.today(ctx), mine = ctx.db.rows('Punches').filter(function (x) { return x.personId === actor.id && x.date === date; });
+      if (!mine.some(function (x) { return x.kind === 'in'; })) throw err('BLOCKED', 'Check in first.');
+      if (mine.some(function (x) { return x.kind === 'out'; })) throw err('BLOCKED', 'You have already checked out today.');
+      return { lat: a.lat, lng: a.lng, accuracy: a.accuracy, photoId: ctx.env.savePhoto(date + '_' + actor.id + '_' + ctx.now + '_out.jpg', a.photo) };
     }
   };
 

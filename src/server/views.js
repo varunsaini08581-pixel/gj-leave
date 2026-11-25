@@ -34,13 +34,24 @@
     }) };
   }
 
-  /** Today's check-in photos: visible to all staff, the owner and the manager. */
-  function todayAtGJ(ctx, actor) {
+  /** Today's check-in photos: visible to all staff, the owner and the manager. Aakash and Varun can look at an earlier day. */
+  function todayAtGJ(ctx, actor, day) {
     var date = H.today(ctx), names = {};
+    if (day !== undefined && day !== null && day !== '') {
+      boss(actor || { role: 'staff' });
+      if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day > date) H.fail('BLOCKED', 'Choose a day up to today.');
+      date = day;
+    }
     ctx.db.rows('People').forEach(function (p) { names[p.id] = p.name; });
-    // fullId: the full photo, only for those who may already open it (Varun, Aakash, the person himself).
-    return ctx.db.rows('Punches').filter(function (x) { return x.date === date && x.kind === 'in'; })
-      .map(function (x) { return { name: names[x.personId], at: x.at, photoId: x.thumbId, fullId: x.photoId && actor && (actor.role !== 'staff' || actor.id === x.personId) ? x.photoId : '' }; });
+    var punches = ctx.db.rows('Punches').filter(function (x) { return x.date === date; });
+    // fullId / outPhotoId: the full photos, only for those who may already open them (Varun, Aakash, the person himself).
+    var sees = function (x) { return !!actor && (actor.role !== 'staff' || actor.id === x.personId); };
+    return punches.filter(function (x) { return x.kind === 'in'; }).map(function (x) {
+      var out = punches.filter(function (o) { return o.kind === 'out' && o.personId === x.personId; })[0], mine = sees(x);
+      return { name: names[x.personId], at: x.at, photoId: x.thumbId || (mine ? x.photoId : ''), fullId: x.photoId && mine ? x.photoId : '',
+        outAt: out ? out.at : '', outPhotoId: out && out.photoId && mine ? out.photoId : '', outFlag: out && mine ? out.flag || '' : '', outDistance: out && mine ? out.distance : '',
+        outBy: out && mine ? out.enteredBy || '' : '' };
+    });
   }
 
   /** Month grid by group, with roster Sundays, restrictions and clash-risk days. */

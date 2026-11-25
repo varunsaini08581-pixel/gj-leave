@@ -1,3 +1,4 @@
+require('./out-photo.js');
 // Round 6 reproducers: UPGRADE AND DEPLOY SAFETY.
 // Every test here is written to FAIL on the current code, for the reason given in its name and message.
 // Run: node --test /home/claude/findings/repro-round6.test.js

@@ -1,3 +1,4 @@
+require('./out-photo.js');
 // Round 19 reproducers, commit ab1f7f3 (server version 9, schema 4). Every test FAILS on the reviewed code for the reason in its name.
 // Harness copied from /home/claude/gj-leave/test/owner-rules-20nov.test.js. Run: node --test /home/claude/findings/repro-round19.test.js
 const test = require('node:test');

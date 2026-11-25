@@ -80,12 +80,25 @@
   };
 
   // ---------- shared ----------
-  V.gj = function () {
-    run(api('todayAtGJ')).then(function (list) {
-      show([back(), h('h1', {}, 'Today at GJ'), h('p', { class: 'sub' }, 'Today’s check-ins, visible to everyone.'),
+  V.gj = function (day) {
+    var boss = state.me.role !== 'staff';
+    run(api('todayAtGJ', day ? { date: day } : {})).then(function (list) {
+      var nav = null;
+      if (boss) {
+        var today = A.todayStr();
+        var pick = h('input', { type: 'date', value: day || '', max: today || undefined, style: 'max-width:170px' });
+        pick.addEventListener('change', function () { if (pick.value) V.gj(pick.value); });
+        nav = h('div', { class: 'card' }, [h('label', {}, 'Show another day'), h('div', { class: 'btns', style: 'align-items:center' }, [pick, day ? button('Today', 'small', function () { V.gj(); }) : null])]);
+      }
+      var title = day ? 'Check-ins on ' + A.niceDate(day) : 'Today at GJ';
+      show([back(), h('h1', {}, title), h('p', { class: 'sub' }, boss ? 'Check-in and check-out photos. Tap a photo to open it in full size.' : 'Today’s check-ins, visible to everyone.'), nav,
         h('div', { class: 'card' }, list.length ? h('ul', { class: 'list' }, list.map(function (x) {
-          return h('li', {}, [h('div', { class: 'row' }, [h('strong', {}, x.name), h('span', {}, A.timeOf(x.at))]), window.GJPhoto ? window.GJPhoto(x.photoId, x.fullId) : null]);
-        })) : h('p', { class: 'muted' }, 'Nobody has checked in yet.'))]);
+          var flag = x.outFlag ? h('span', { class: 'chip amber' }, x.outFlag.replace(/,/g, ', ').replace(/-/g, ' ') + (x.outDistance !== '' && x.outDistance !== undefined ? ' (' + x.outDistance + ' m)' : '')) : null;
+          var outPart = x.outAt ? [h('div', { class: 'row', style: 'margin-top:12px' }, [h('strong', {}, 'Check-out'), h('span', {}, A.timeOf(x.outAt))]), flag,
+            x.outPhotoId ? window.GJPhoto(x.outPhotoId) : (x.outBy ? h('div', { class: 'muted' }, 'Entered by Aakash or Varun (no photo).') : (boss ? h('div', { class: 'muted' }, 'No check-out photo.') : null))] : [];
+          return h('li', {}, [h('div', { class: 'row' }, [h('strong', {}, x.name), h('span', {}, 'In ' + A.timeOf(x.at))]),
+            window.GJPhoto ? window.GJPhoto(x.fullId || x.photoId, x.fullId) : null].concat(outPart));
+        })) : h('p', { class: 'muted' }, day ? 'Nobody checked in that day.' : 'Nobody has checked in yet.'))]);
     }).catch(function () {});
   };
   V.notes = function () {

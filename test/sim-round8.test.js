@@ -1,3 +1,4 @@
+require('./out-photo.js');
 // Round 8: FULL SHOP-DAY AND SHOP-MONTH SIMULATION (the parts where the app matches an independent hand count).
 // Everything is driven ONLY through Api.handle on the Sheet store with the read cache, the way doPost does it,
 // and through Jobs.run for the timed jobs. The hand count is written as comments next to each assertion.
@@ -838,8 +839,10 @@ test('notice, run and quota edges through the API', () => {
   eq(pv(D(8), '10:31', [D(10)]), ['Regular', 'aakash', 1]);        // 47 h 59
   eq(pv(D(8), '22:30', [D(10)]), ['Regular', 'aakash', 1]);        // exactly 36 h
   eq(pv(D(8), '22:31', [D(10)]), ['Emergency', 'aakash', 1]);
-  eq(pv(D(10), '07:30', [D(10)]), ['Emergency', 'aakash', 1]);     // exactly 3 h
-  eq(pv(D(10), '07:31', [D(10)]), ['Unannounced', 'aakash', 1]);
+  // Owner 24 Nov 2026: from 1 Dec an emergency needs 2 hours (was 3), so 3 h before is still an emergency.
+  eq(pv(D(10), '07:31', [D(10)]), ['Emergency', 'aakash', 1]);
+  eq(pv(D(10), '08:30', [D(10)]), ['Emergency', 'aakash', 1]);     // exactly 2 h
+  eq(pv(D(10), '08:31', [D(10)]), ['Unannounced', 'aakash', 1]);
   // A run over his roster Sunday (6 Dec): the Sunday does not add to the length and does not break the run.
   eq(pv(D(1), '10:00', [D(5), D(6), D(7)]), ['Regular', 'auto', 2]);
   eq(pv(D(1), '10:00', [D(4), D(5), D(6), D(7)]), ['Regular', 'aakash', 3]);

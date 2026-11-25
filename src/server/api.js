@@ -110,7 +110,7 @@
     undoCheckOut: function (ctx, actor, a) { return Att.undoCheckOut(ctx, actor, a); },
     cancelShort: function (ctx, actor, a) { return Att.cancelShort(ctx, actor, a.id); },
     keepAbsent: function (ctx, actor, a) { return Att.keepAbsent(ctx, actor, a.id); },
-    checkOut: function (ctx, actor) { return Att.checkOut(ctx, actor); },
+    checkOut: function (ctx, actor, a) { return Att.checkOut(ctx, actor, { lat: a.lat, lng: a.lng, accuracy: a.accuracy, photoId: a.photoId }); },
     goingOut: function (ctx, actor, a) { return Att.goingOut(ctx, actor, a); },
     decideOuting: function (ctx, actor, a) { return Att.decideOuting(ctx, actor, a.id, !!a.approve, a.reason); },
     imBack: function (ctx, actor, a) { return Att.imBack(ctx, actor, a.id); },
@@ -216,7 +216,7 @@
     setSetting: function (ctx, actor, a) { return Admin.setSetting(ctx, actor, a.key, a.value); },
     setShopPoint: function (ctx, actor, a) { return Admin.setShopPoint(ctx, actor, a.samples); },
     board: function (ctx, actor) { return Views.board(ctx, actor); },
-    todayAtGJ: function (ctx, actor) { return Views.todayAtGJ(ctx, actor); },
+    todayAtGJ: function (ctx, actor, a) { return Views.todayAtGJ(ctx, actor, a && a.date); },
     calendar: function (ctx, actor, a) { return Views.calendar(ctx, actor, a.month); },
     myRestrictions: function (ctx, actor) { return Views.myRestrictions(ctx, actor); },
     monthReport: function (ctx, actor, a) { return Views.monthReport(ctx, actor, a.month); },
@@ -260,6 +260,16 @@
       var stamp = Core._.today(ctx) + '_' + actor.id + '_' + ctx.now;
       // Full photo: private Drive folder. Thumbnail: a small cell in the Thumbs tab (no second Drive file).
       return { lat: a.lat, lng: a.lng, accuracy: a.accuracy, dress: a.dress, thumb: a.thumb, photoId: ctx.env.savePhoto(stamp + '.jpg', a.photo), thumbId: 't_' + ctx.env.randomId() };
+    },
+    // Owner, 25 Nov 2026: the check-out needs a photo too (proof of where and when the day was ended).
+    checkOut: function (ctx, actor, a) {
+      if (!a.photo) throw err('UPDATE', 'Please update the app: close it and open it again.');
+      if (typeof a.photo !== 'string' || a.photo.length > 900000) throw err('BLOCKED', 'The photo is too large. Please try again.');
+      if (!JPEG.test(a.photo)) throw err('BLOCKED', 'The photo could not be read. Please take it again.');
+      var date = Core._.today(ctx), mine = ctx.db.rows('Punches').filter(function (x) { return x.personId === actor.id && x.date === date; });
+      if (!mine.some(function (x) { return x.kind === 'in'; })) throw err('BLOCKED', 'Check in first.');
+      if (mine.some(function (x) { return x.kind === 'out'; })) throw err('BLOCKED', 'You have already checked out today.');
+      return { lat: a.lat, lng: a.lng, accuracy: a.accuracy, photoId: ctx.env.savePhoto(date + '_' + actor.id + '_' + ctx.now + '_out.jpg', a.photo) };
     }
   };
 

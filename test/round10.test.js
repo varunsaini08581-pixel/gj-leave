@@ -1,3 +1,4 @@
+require('./out-photo.js');
 // Round 10 reproducers: second pass on privacy, security and concurrency.
 // Every test here is written to FAIL on the current code, for the reason given in its name.
 // Run: node --test /home/claude/findings/repro-round10.test.js

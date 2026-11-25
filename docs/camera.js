@@ -6,7 +6,7 @@
  */
 (function () {
   'use strict';
-  var PHOTO_W = 1920, THUMB_W = 360, PHOTO_MAX = 880000; // characters: the server accepts up to 900,000
+  var PHOTO_W = 1920, THUMB_W = 480, PHOTO_MAX = 880000; // characters: the server accepts up to 900,000
 
   function el(tag, style, text) { var e = document.createElement(tag); if (style) e.style.cssText = style; if (text) e.textContent = text; return e; }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -76,7 +76,7 @@
           figure.style.cssText += ';transform:none;bottom:auto;left:' + (x + vr.width * 0.43) + 'px;top:' + (y + vr.height * 0.12) + 'px;width:' + (vr.width * 0.14) + 'px;height:' + (vr.height * 0.80) + 'px';
         }
         shoot.disabled = !ok; shoot.style.opacity = ok ? '1' : '.45';
-        hint.textContent = ok ? 'Whole shop in the frame. ' + opts.name + ' standing inside the outline, head to toe. Photo taken by another person or the tripod.'
+        hint.textContent = ok ? (opts.label === 'Check-out' ? 'Check-out photo. ' : '') + 'Whole shop in the frame. ' + opts.name + ' standing inside the outline, head to toe. Photo taken by another person or the tripod.'
           : 'Turn the phone sideways (landscape). A portrait photo is not accepted.';
       }
       cancel.onclick = function () { close(); reject(new Error('Check-in photo cancelled.')); };
@@ -98,8 +98,8 @@
           var t = document.createElement('canvas'); t.width = THUMB_W; t.height = Math.round(hgt * THUMB_W / w);
           var tg = t.getContext('2d'); tg.imageSmoothingQuality = 'high'; tg.drawImage(canvas, 0, 0, t.width, t.height);
           var tf = 13; tg.fillStyle = 'rgba(0,0,0,.62)'; tg.fillRect(0, t.height - tf * 1.8, t.width, tf * 1.8);
-          tg.fillStyle = '#fff'; tg.font = '700 ' + tf + 'px system-ui, sans-serif'; tg.textBaseline = 'top'; tg.fillText(opts.name + ' · ' + stampTime(takenAt).slice(11, 16) + ' IST', 6, t.height - tf * 1.8 + tf * 0.4);
-          var lines = ['GJ Leave · ' + opts.name + ' · ' + stampTime(takenAt) + ' (server time)',
+          tg.fillStyle = '#fff'; tg.font = '700 ' + tf + 'px system-ui, sans-serif'; tg.textBaseline = 'top'; tg.fillText((opts.label === 'Check-out' ? 'OUT · ' : '') + opts.name + ' · ' + stampTime(takenAt).slice(11, 16) + ' IST', 6, t.height - tf * 1.8 + tf * 0.4);
+          var lines = ['GJ Leave · ' + (opts.label || 'Check-in') + ' · ' + opts.name + ' · ' + stampTime(takenAt) + ' (server time)',
             pos ? 'Location ' + pos.lat.toFixed(5) + ', ' + pos.lng.toFixed(5) + ' ±' + pos.accuracy + ' m' + (opts.shopPoint ? ' · ' + distance(opts.shopPoint, pos) + ' m from shop' : '') : 'Location: not given by this phone (Location off or not allowed)',
             'Device ' + (opts.deviceShort || '----')];
           var fs = Math.max(18, Math.round(hgt / 26)), boxH = fs * 1.35 * lines.length + fs * 0.7;
@@ -114,8 +114,8 @@
             var c2 = document.createElement('canvas'); c2.width = Math.round(w * 0.75); c2.height = Math.round(hgt * 0.75);
             var g2 = c2.getContext('2d'); g2.imageSmoothingQuality = 'high'; g2.drawImage(canvas, 0, 0, c2.width, c2.height); photo = c2.toDataURL('image/jpeg', 0.7);
           }
-          var thumb = t.toDataURL('image/jpeg', 0.7);
-          if (thumb.length > 42000) thumb = t.toDataURL('image/jpeg', 0.35); // must fit in one Sheet cell
+          var thumb = '', tq = [0.8, 0.7, 0.6, 0.5, 0.4, 0.3];
+          for (var ti = 0; ti < tq.length && (!thumb || thumb.length > 42000); ti++) thumb = t.toDataURL('image/jpeg', tq[ti]); // must fit in one Sheet cell
           var out = { photo: photo, thumb: thumb, dress: dress || undefined };
           if (pos) { out.lat = pos.lat; out.lng = pos.lng; out.accuracy = pos.accuracy; }
           close(); resolve(out);

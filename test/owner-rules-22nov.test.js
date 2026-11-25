@@ -1,3 +1,4 @@
+require('./out-photo.js');
 // Round 15: rules and counting, the whole life of a record (recountDay, hadLeave, per-day "records only", lock). Commit 4169780, server version 9, schema 4.
 // Every test states what must hold and FAILS on the code as reviewed, for the reason in its name.
 // Harness copied from /home/claude/gj-leave/test/round13.test.js (Api.handle on the Sheet store with the read cache, Jobs.run).
