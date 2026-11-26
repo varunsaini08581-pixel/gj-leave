@@ -329,3 +329,4 @@ LIVE: server a46f8a7 (server version 10) deployed as web app version 2 (same /ex
 - Redeploy recipe (TEST): open the Apps Script project, load \`apps-script/Code.js\` of the commit, save, run \`setupOrUpgrade\`, Deploy > Manage deployments > edit > New version > Deploy. Same URL. No Google permission needed unless a new Google service is added.
 
 LIVE: server 7a974a5 deployed as web app version 3 on 26 Nov 2026 01:02 IST (same /exec URL; no schema change, setupOrUpgrade not needed). Check-out photo, full photos in "Today at GJ" and earlier-day view are live. Checked: the live server answers ('names' ok).
+LIVE: server 3b2c8c4 deployed as web app version 4 on 26 Nov 2026 19:49 IST (same /exec URL; no schema change). Checked: 'names' ok; 'inShopNow' is known (asks to sign in, not "unknown action").
