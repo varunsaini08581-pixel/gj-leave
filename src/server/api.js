@@ -107,6 +107,8 @@
     decideDress: function (ctx, actor, a) { return Att.decideDress(ctx, actor, a.id, !!a.confirm, Admin.recordIncident); },
     manualCheckIn: function (ctx, actor, a) { return Att.manualCheckIn(ctx, actor, a); },
     manualCheckOut: function (ctx, actor, a) { return Att.manualCheckOut(ctx, actor, a); },
+    inShopNow: function (ctx, actor) { return Att.inShopNow(ctx, actor); },
+    sendHomeEarly: function (ctx, actor, a) { return Att.sendHomeEarly(ctx, actor, { personIds: a.personIds, reason: a.reason }); },
     undoCheckOut: function (ctx, actor, a) { return Att.undoCheckOut(ctx, actor, a); },
     cancelShort: function (ctx, actor, a) { return Att.cancelShort(ctx, actor, a.id); },
     keepAbsent: function (ctx, actor, a) { return Att.keepAbsent(ctx, actor, a.id); },
@@ -241,7 +243,7 @@
 
   // Actions that only read. Everything else changes data and runs, from start to end, inside the server lock.
   var READ_ONLY = { violations: 1, me: 1, previewLeave: 1, myLeaves: 1, pending: 1, effect: 1, photo: 1, myMonth: 1, today: 1, approvals: 1, incidentItems: 1,
-    disputes: 1, staffLeaves: 1, getSettings: 1, restrictions: 1, board: 1, todayAtGJ: 1, calendar: 1, myRestrictions: 1, monthReport: 1, devices: 1, notifications: 1 };
+    disputes: 1, staffLeaves: 1, getSettings: 1, restrictions: 1, board: 1, todayAtGJ: 1, inShopNow: 1, calendar: 1, myRestrictions: 1, monthReport: 1, devices: 1, notifications: 1 };
   var JPEG = /^data:image\/jpeg;base64,[A-Za-z0-9+\/]+=*$/;
   var TEXT_ARGS = ['reason', 'note', 'text', 'reasonText', 'overrideReason', 'label', 'deviceLabel', 'reasonCode', 'email', 'phone', 'halfStart', 'photoId', 'name', 'group',
     'dutyStart', 'dutyEnd', 'time', 'date', 'month', 'item', 'from', 'to', 'correctedTime', 'calledAt', 'joinedOn', 'kind', 'forPersonId', 'personId', 'id', 'key'];

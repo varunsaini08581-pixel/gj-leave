@@ -54,7 +54,7 @@
   // ---------- menu on the More tab ----------
   window.GJMenu = function () {
     var role = state.me.role, items = [['Today at GJ', 'gj'], ['Notifications', 'notes']];
-    if (role !== 'staff') items = items.concat([['Record a violation / incident', 'incident'], ['Enter leave for a staff member', 'enter'], ['Staff leaves: cancel or shorten', 'leaves'], ['Enter a check-in (phone or camera problem)', 'manualin'], ['Enter a forgotten check-out', 'manualout'], ['Fix a check-in or check-out (taken by mistake)', 'fixpunch'], ['Calendar', 'calendar'],
+    if (role !== 'staff') items = items.concat([['Record a violation / incident', 'incident'], ['Enter leave for a staff member', 'enter'], ['Staff leaves: cancel or shorten', 'leaves'], ['Enter a check-in (phone or camera problem)', 'manualin'], ['Send staff home early', 'sendhome'], ['Enter a forgotten check-out', 'manualout'], ['Fix a check-in or check-out (taken by mistake)', 'fixpunch'], ['Calendar', 'calendar'],
       ['Month report', 'report'], ['Restrictions (blackout dates)', 'restrictions'], ['Set shop location', 'shop']]);
     if (role === 'owner') items = items.concat([['Violations: remove or put back', 'violations'], ['Sunday duty hours', 'sunday'], ['Disputes', 'disputes'], ['Override a rule (leave)', 'override'], ['People, duty times and pay', 'people'], ['Phones', 'phones'], ['Clash rules', 'rules'], ['Shop-closed days', 'closed'], ['Grace table', 'grace']]);
     return h('div', { class: 'card' }, [h('h2', {}, 'Menu'), h('ul', { class: 'list' }, items.map(function (it) {
@@ -134,6 +134,26 @@
         h('div', { class: 'card' }, [field('Staff member', who), field('Date', day), field('Arrival time', time), field('Reason', why), h('div', { class: 'btns' }, button('Save check-in', 'primary', function () {
           return run(api('manualCheckIn', { personId: who.value, date: day.value, time: time.value, reason: why.value })).then(function (r) { out.replaceChildren(h('div', { class: 'result green' }, 'Saved. ' + (r.lateMinutes > 10 ? r.lateMinutes + ' min late.' : 'On time.'))); });
         })), out])]);
+    }).catch(function () {});
+  };
+
+  // ---------- Varun / Aakash: let people go before duty end (owner, 26 Nov 2026) ----------
+  V.sendhome = function () {
+    run(api('inShopNow')).then(function (list) {
+      var boxes = list.map(function (x) { return { id: x.personId, box: h('input', { type: 'checkbox', style: 'width:22px;height:22px' }), name: x.name, inAt: x.inAt }; });
+      var why = h('input', { placeholder: 'Reason (for example: Shop closing early)', maxlength: 120 }), out = h('div', {});
+      var all = button('Select everyone', 'small', function () { var on = !boxes.every(function (b) { return b.box.checked; }); boxes.forEach(function (b) { b.box.checked = on; }); });
+      show([back(), h('h1', {}, 'Send staff home early'), h('p', { class: 'sub' }, 'Checks out the people you select right now. No photo is needed, and the minutes before their duty end are not counted against them.'),
+        h('div', { class: 'card' }, list.length ? [h('div', { class: 'btns' }, all), h('ul', { class: 'list' }, boxes.map(function (b) {
+          return h('li', {}, h('label', { style: 'display:flex;gap:12px;align-items:center;font-weight:600' }, [b.box, h('span', { style: 'flex:1' }, b.name), h('span', { class: 'muted' }, 'In ' + A.timeOf(b.inAt))]));
+        })), field('Reason', why), h('div', { class: 'btns' }, A.confirmButton('Check out the selected now', 'primary', 'Tap again to check them out now', function () {
+          var ids = boxes.filter(function (b) { return b.box.checked; }).map(function (b) { return b.id; });
+          if (!ids.length) { toast('Select at least one person.', true); return Promise.resolve(); }
+          return run(api('sendHomeEarly', { personIds: ids, reason: why.value })).then(function (r) {
+            out.replaceChildren(h('div', { class: 'result green' }, 'Checked out: ' + (r.done.join(', ') || 'nobody') + (r.skipped.length ? '. Not checked out: ' + r.skipped.join(', ') + '.' : '.')));
+            setTimeout(V.sendhome, 2500);
+          });
+        })), out] : h('p', { class: 'muted' }, 'Nobody is checked in right now.'))]);
     }).catch(function () {});
   };
 

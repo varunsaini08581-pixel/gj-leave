@@ -2192,7 +2192,8 @@
         lng: a.lng === undefined ? '' : a.lng, accuracy: a.accuracy === undefined ? '' : a.accuracy, distance: where.distance, deviceId: actor.deviceId || '', flag: where.flag.join(','), note: '' };
       ctx.db.insert('Punches', punch);
       // A check-out away from the shop (or with the location switched off) is told to Aakash and Varun at once, with the photo to look at.
-      if (where.flag.indexOf('outside-shop-area') !== -1 || where.flag.indexOf('no-location') !== -1)
+      // Not for a check-out entered by Varun / Aakash (forgotten check-out, sent home early): no phone, no location.
+      if (!a.byHand && (where.flag.indexOf('outside-shop-area') !== -1 || where.flag.indexOf('no-location') !== -1))
         ctx.db.rows('People').filter(function (m) { return m.active !== false && (m.role === 'manager' || m.role === 'owner'); }).forEach(function (m) {
           H.notify(ctx, m.id, 'checkout', 'Check-out away from the shop: ' + person.name,
             (where.distance !== '' ? 'About ' + where.distance + ' m from the shop.' : 'The phone gave no location.') + ' Look at the check-out photo in "Today at GJ".', punch.id);
@@ -2273,10 +2274,52 @@
       if (punchesToday(ctx, a.personId, date, 'out').length) H.fail('BLOCKED', 'Already checked out on that day.');
       var at = Core.toMs(date, a.time);
       if (at > ctx.now || at < pin.at) H.fail('BLOCKED', 'The time must be after the check-in and not in the future.');
-      var r = checkOut({ db: ctx.db, env: ctx.env, now: at, stampNow: ctx.now }, { id: person.id, name: person.name, role: person.role, deviceId: '' });
+      var r = checkOut({ db: ctx.db, env: ctx.env, now: at, stampNow: ctx.now }, { id: person.id, name: person.name, role: person.role, deviceId: '' }, { byHand: true });
       ctx.db.update('Punches', r.id, { enteredBy: actor.id, note: 'Entered by ' + actor.name + ': ' + String(a.reason).trim(), flag: 'entered-by-manager' });
       H.audit(ctx, actor.id, 'punch.manual-out', r.id, { personId: a.personId, date: date, time: a.time, reason: a.reason });
       return { id: r.id, earlyMinutes: r.earlyMinutes };
+    });
+  }
+
+  /** People checked in today and not yet checked out: who can be sent home early. */
+  function inShopNow(ctx, actor) {
+    boss(actor);
+    var date = H.today(ctx), names = {};
+    ctx.db.rows('People').forEach(function (p) { names[p.id] = p.name; });
+    return ctx.db.rows('Punches').filter(function (x) { return x.date === date && x.kind === 'in'; })
+      .filter(function (x) { return !punchesToday(ctx, x.personId, date, 'out').length; })
+      .map(function (x) { return { personId: x.personId, name: names[x.personId] || x.personId, inAt: x.at }; });
+  }
+
+  /**
+   * Owner, 26 Nov 2026: Varun or Aakash let people go before duty end (the shop closes early, etc.).
+   * They are checked out now, with no photo; the minutes before duty end are NOT counted for them
+   * (no early minutes, nothing from the 2-hour bank, no violation), because it was the boss's decision.
+   */
+  function sendHomeEarly(ctx, actor, a) {
+    return ctx.env.withLock(function () {
+      boss(actor);
+      var reason = String(a.reason || '').trim();
+      if (!reason) H.fail('REASON', 'Write why they are going early (for example: Shop closing early).');
+      var ids = Array.isArray(a.personIds) ? a.personIds.filter(function (x) { return typeof x === 'string'; }) : [];
+      if (!ids.length) H.fail('BLOCKED', 'Choose at least one person.');
+      if (ids.length > 50) H.fail('BLOCKED', 'Too many people.');
+      var date = H.today(ctx);
+      H.assertOpen(ctx, date);
+      var done = [], skipped = [];
+      ids.forEach(function (pid) {
+        var person = H.find(ctx, 'People', pid);
+        var isOut = person && ctx.db.rows('Outings').some(function (o) { return o.personId === pid && o.date === date && o.status === 'Approved'; });
+        if (!person || isOut || !punchesToday(ctx, pid, date, 'in').length || punchesToday(ctx, pid, date, 'out').length) { skipped.push(person ? person.name + (isOut ? ' (marked as out)' : '') : pid); return; }
+        var r = checkOut(ctx, { id: person.id, name: person.name, role: person.role, deviceId: '' }, { byHand: true });
+        ctx.db.update('Punches', r.id, { enteredBy: actor.id, flag: 'sent-home-early', note: 'Sent home early by ' + actor.name + ': ' + reason });
+        recountDay(ctx, pid, date);
+        H.notify(ctx, pid, 'checkout', 'Checked out early by ' + actor.name,
+          'You were checked out at ' + minToHhmm(nowMin(ctx)) + ' (' + reason + '). These minutes are not counted against you.', r.id);
+        done.push(person.name);
+      });
+      H.audit(ctx, actor.id, 'punch.sent-home-early', date, { personIds: ids, reason: reason, done: done, skipped: skipped });
+      return { done: done, skipped: skipped };
     });
   }
 
@@ -2487,7 +2530,7 @@
         if (byLeave) statedMin = byLeave === Infinity ? (told ? statedMin : '') : Math.max(told ? statedMin : 0, Math.min(late, byLeave));
         out.push({ kind: 'late', minutes: late, informed: told || byLeave > 0, statedMinutes: statedMin, source: pin.id, shortId: inTime && q.status === 'Pending' ? q.id : '' });
       }
-      if (pout) {
+      if (pout && String(pout.flag || '').indexOf('sent-home-early') === -1) { // sent home early by Varun / Aakash: nothing counted
         var cout = minOf(pout), early = uncovered(cout, day.end, day.win);
         if (early > 0) {
           var e = activeShort(ctx, id, date, 'early');
@@ -2807,7 +2850,7 @@
   }
 
   var api = { requestShort: requestShort, decideShort: decideShort, checkIn: checkIn, checkOut: checkOut, goingOut: goingOut, decideOuting: decideOuting,
-    imBack: imBack, confirmBack: confirmBack, manualCheckOut: manualCheckOut, undoCheckOut: undoCheckOut, undoCheckIn: undoCheckIn, cancelShort: cancelShort, keepAbsent: keepAbsent, expectedDay: expectedDay, uncovered: uncovered, decideDress: decideDress, manualCheckIn: manualCheckIn, effectOf: effectOf, hints: hints, dressIssues: dressIssues, remindBack: remindBack, myMonth: myMonth, liveMonth: liveMonth, endOfDay: endOfDay, excuseAbsence: excuseAbsence,
+    imBack: imBack, confirmBack: confirmBack, manualCheckOut: manualCheckOut, inShopNow: inShopNow, sendHomeEarly: sendHomeEarly, undoCheckOut: undoCheckOut, undoCheckIn: undoCheckIn, cancelShort: cancelShort, keepAbsent: keepAbsent, expectedDay: expectedDay, uncovered: uncovered, decideDress: decideDress, manualCheckIn: manualCheckIn, effectOf: effectOf, hints: hints, dressIssues: dressIssues, remindBack: remindBack, myMonth: myMonth, liveMonth: liveMonth, endOfDay: endOfDay, excuseAbsence: excuseAbsence,
     syncViolations: syncViolations };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GJAttendance = api;
@@ -3853,6 +3896,8 @@
     decideDress: function (ctx, actor, a) { return Att.decideDress(ctx, actor, a.id, !!a.confirm, Admin.recordIncident); },
     manualCheckIn: function (ctx, actor, a) { return Att.manualCheckIn(ctx, actor, a); },
     manualCheckOut: function (ctx, actor, a) { return Att.manualCheckOut(ctx, actor, a); },
+    inShopNow: function (ctx, actor) { return Att.inShopNow(ctx, actor); },
+    sendHomeEarly: function (ctx, actor, a) { return Att.sendHomeEarly(ctx, actor, { personIds: a.personIds, reason: a.reason }); },
     undoCheckOut: function (ctx, actor, a) { return Att.undoCheckOut(ctx, actor, a); },
     cancelShort: function (ctx, actor, a) { return Att.cancelShort(ctx, actor, a.id); },
     keepAbsent: function (ctx, actor, a) { return Att.keepAbsent(ctx, actor, a.id); },
@@ -3987,7 +4032,7 @@
 
   // Actions that only read. Everything else changes data and runs, from start to end, inside the server lock.
   var READ_ONLY = { violations: 1, me: 1, previewLeave: 1, myLeaves: 1, pending: 1, effect: 1, photo: 1, myMonth: 1, today: 1, approvals: 1, incidentItems: 1,
-    disputes: 1, staffLeaves: 1, getSettings: 1, restrictions: 1, board: 1, todayAtGJ: 1, calendar: 1, myRestrictions: 1, monthReport: 1, devices: 1, notifications: 1 };
+    disputes: 1, staffLeaves: 1, getSettings: 1, restrictions: 1, board: 1, todayAtGJ: 1, inShopNow: 1, calendar: 1, myRestrictions: 1, monthReport: 1, devices: 1, notifications: 1 };
   var JPEG = /^data:image\/jpeg;base64,[A-Za-z0-9+\/]+=*$/;
   var TEXT_ARGS = ['reason', 'note', 'text', 'reasonText', 'overrideReason', 'label', 'deviceLabel', 'reasonCode', 'email', 'phone', 'halfStart', 'photoId', 'name', 'group',
     'dutyStart', 'dutyEnd', 'time', 'date', 'month', 'item', 'from', 'to', 'correctedTime', 'calledAt', 'joinedOn', 'kind', 'forPersonId', 'personId', 'id', 'key'];
