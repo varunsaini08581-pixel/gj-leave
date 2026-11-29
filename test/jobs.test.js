@@ -100,3 +100,19 @@ test('end of day: absent check + daily summary to Varun + missing check-out to A
   Jobs.run(s.ctx(D, '21:10'), 'endOfDay');
   assert.equal(notes(s, 'varun', 'daily-summary').length, 1);
 });
+
+test('owner 30 Nov 2026: Varun is e-mailed only what needs him; violation / absent / withdrawn stay in the app for him, not for Aakash', () => {
+  const s = seed(); const c = s.ctx(D, '21:00'); c.env = { ...env, ownerEmail: 'owner@example.test' };
+  s.db.update('People', 'aakash', { email: 'aakash@example.test' });
+  const owner = s.db.rows('People').find(p => p.role === 'owner').id;
+  ['violation', 'absent', 'withdrawn'].forEach(k => { Core._.notify(c, owner, k, 'Info ' + k, 'x', ''); Core._.notify(c, 'aakash', k, 'Info ' + k, 'x', ''); });
+  Core._.notify(c, owner, 'device', 'New phone request', 'Neha wants to sign in on a new phone.', '');
+  const m = mailer(); Jobs.sendEmails(c, m);
+  const toOwner = m.sent.filter(e => e.to === 'owner@example.test');
+  assert.equal(toOwner.length, 1); assert.match(toOwner[0].subject, /New phone request/);
+  assert.doesNotMatch(toOwner[0].body, /Info /);
+  assert.match(m.sent.find(e => e.to === 'aakash@example.test').subject, /3 updates/);
+  // still in the app for Varun, marked as not e-mailed by choice, and never sent later
+  assert.deepEqual(notes(s, owner).filter(n => /^Info/.test(n.title)).map(n => +n.emailedAt), [-3, -3, -3]);
+  const again = mailer(); Jobs.sendEmails(c, again); assert.equal(again.sent.length, 0);
+});

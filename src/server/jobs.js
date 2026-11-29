@@ -31,11 +31,20 @@
     var people = {}; ctx.db.rows('People').forEach(function (p) { people[p.id] = p; });
     var groups = {};
     var triesOf = function (n) { return n.emailedAt <= -11 ? -10 - n.emailedAt : 0; };
-    ctx.db.rows('Notifications').forEach(function (n) { if (!n.emailedAt || n.emailedAt <= -11) (groups[n.to] = groups[n.to] || []).push(n); });
+    // Owner, 30 Nov 2026: Varun gets e-mails only for things he must act on, plus the daily summary.
+    // These info-only alerts stay in the app for him (-3 = in-app only by choice); the daily summary already lists them.
+    var OWNER_APP_ONLY = { violation: 1, absent: 1, withdrawn: 1 };
+    var appOnly = [];
+    ctx.db.rows('Notifications').forEach(function (n) {
+      if (!(!n.emailedAt || n.emailedAt <= -11)) return;
+      var who = people[n.to];
+      if (who && who.role === 'owner' && OWNER_APP_ONLY[n.kind]) { appOnly.push([n.id, -3]); return; }
+      (groups[n.to] = groups[n.to] || []).push(n);
+    });
     // Each alert is e-mailed at most once. The alerts of this run are first marked as taken, under the
     // server lock and on fresh rows; only then are the e-mails sent. A second run that overlaps this one,
     // or the next run after a failure, finds them taken and does not send them again.
-    var sent = 0, jobs = [], marks = [];
+    var sent = 0, jobs = [], marks = appOnly;
     function mark(list) {
       var write = function () { if (ctx.db.reset) ctx.db.reset(); list.forEach(function (m) { ctx.db.update('Notifications', m[0], { emailedAt: m[1] }); }); };
       try { ctx.env.withLock(write); }
