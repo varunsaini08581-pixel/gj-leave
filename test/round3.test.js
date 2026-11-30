@@ -1,3 +1,5 @@
+// Owner 30 Nov 2026 switched the automatic dress check off in the app; these tests still check that (dormant) code path.
+require('../src/server/attendance.js')._setDressCheck(true);
 // Round 3 reproducers: concurrency, dates, data storage.
 // Every test here is written to FAIL on the current code. Run: node --test /home/claude/findings/repro-round3.test.js
 const test = require('node:test');

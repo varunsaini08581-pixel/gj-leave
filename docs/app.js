@@ -287,7 +287,7 @@
             };
             state.camera = true;
             return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: state.me.shopPoint,
-              demo: DEMO, dressCheck: !state.me.dressExempt && !sunday }).then(function (shot) { state.camera = false; return sendShot(shot); }, function (e) { state.camera = false; toast(e.message, true); throw e; });
+              demo: DEMO, dressCheck: false }) /* owner 30 Nov 2026: automatic dress check off */.then(function (shot) { state.camera = false; return sendShot(shot); }, function (e) { state.camera = false; toast(e.message, true); throw e; });
           }));
         } else {
           c.appendChild(h('div', { class: 'row' }, [h('span', {}, 'Checked in'), h('span', { class: 'big' }, timeOf(t.checkIn.at))]));

@@ -1,3 +1,5 @@
+// Owner 30 Nov 2026 switched the automatic dress check off in the app; these tests still check that (dormant) code path.
+require('../src/server/attendance.js')._setDressCheck(true);
 // Round 14 reproducers: everything except the leave / attendance counting rules (round 13 has those).
 // Every test here is written to FAIL on the current code (commit b471950, server version 9, schema 4), for the reason in its name.
 // Run: node --test /home/claude/findings/repro-round14.test.js

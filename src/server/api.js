@@ -162,7 +162,8 @@
         }),
         shorts: ctx.db.rows('ShortRequests').filter(function (q) { return q.status === 'Pending'; })
           .map(function (q) { return { id: q.id, name: names[q.personId], kind: q.kind, date: q.date, time: q.time, submittedAt: q.submittedAt }; }),
-        dress: ctx.db.rows('Punches').filter(function (x) { return x.dress && !x.dressDecision && Att.dressIssues(x.dress).length; })
+        // Owner 30 Nov 2026: automatic dress check off; old flags are no longer shown for a decision.
+        dress: (Att._dressCheckOn && Att._dressCheckOn() ? ctx.db.rows('Punches') : []).filter(function (x) { return x.dress && !x.dressDecision && Att.dressIssues(x.dress).length; })
           .map(function (x) { return { id: x.id, name: names[x.personId], date: x.date, issues: Att.dressIssues(x.dress), belt: x.dress.belt, photoId: x.photoId }; }),
         devices: []
       };

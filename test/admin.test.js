@@ -1,3 +1,5 @@
+// Owner 30 Nov 2026 switched the automatic dress check off in the app; these tests still check that (dormant) code path.
+require('../src/server/attendance.js')._setDressCheck(true);
 // Manual violations + grace table, disputes, edit, override, settings.
 const test = require('node:test');
 const assert = require('node:assert/strict');

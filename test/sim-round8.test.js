@@ -1,3 +1,5 @@
+// Owner 30 Nov 2026 switched the automatic dress check off in the app; these tests still check that (dormant) code path.
+require('../src/server/attendance.js')._setDressCheck(true);
 require('./out-photo.js');
 // Round 8: FULL SHOP-DAY AND SHOP-MONTH SIMULATION (the parts where the app matches an independent hand count).
 // Everything is driven ONLY through Api.handle on the Sheet store with the read cache, the way doPost does it,

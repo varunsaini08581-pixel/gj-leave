@@ -111,3 +111,13 @@ test('30 Nov: a request sent before the window was added: Aakash cannot approve 
   assert.equal(w.call('2026-12-11', '20:10', 'decideShort', 'aakash', { id: q.id, approve: true }).code, 'BLOCKED');
   w.ok(w.call('2026-12-11', '20:11', 'decideShort', 'varun', { id: q.id, approve: true }));
 });
+
+test('30 Nov: the automatic dress check is off: a dress result sent by an old app is ignored, nobody is alerted, nothing waits in Approvals', () => {
+  const w = world('2026-11-20');
+  const shot = Object.assign({}, PIC, { dress: { top: 'issue', trousers: 'issue', shoes: 'ok', belt: 'issue', confidence: 0.9 } });
+  w.ok(w.call('2026-12-01', '10:30', 'checkIn', 'harsh', shot));
+  const p = w.sheet('Punches').filter(x => x.kind === 'in')[0];
+  assert.ok(!p.dress || p.dress === 'null');
+  assert.equal(w.sheet('Notifications').filter(n => n.kind === 'dress').length, 0);
+  assert.deepEqual(w.ok(w.call('2026-12-01', '10:40', 'approvals', 'aakash', {})).dress, []);
+});
