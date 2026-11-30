@@ -338,3 +338,4 @@ LIVE: server 7a974a5 deployed as web app version 3 on 26 Nov 2026 01:02 IST (sam
 LIVE: server 3b2c8c4 deployed as web app version 4 on 26 Nov 2026 19:49 IST (same /exec URL; no schema change). Checked: 'names' ok; 'inShopNow' is known (asks to sign in, not "unknown action").
 LIVE: server 7b10eb7 saved in the live project and deployed as web app version 5 on 30 Nov 2026 00:49 IST (fewer owner e-mails; the e-mail timer runs the saved code).
 LIVE: server b788232 saved, setupOrUpgrade run (added Restrictions.fromTime, toTime; schema 5) and deployed as web app version 6 on 30 Nov 2026 16:21 IST.
+LIVE: server 34ae845 (automatic dress check off) saved and deployed as web app version 7 on 30 Nov 2026 16:28 IST.
