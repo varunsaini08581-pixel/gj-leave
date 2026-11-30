@@ -94,7 +94,14 @@
    * 'violation' rule (owner, 20 Nov 2026): leave is allowed but counts as +1 violation. No money penalty.
    * Returns { blocked, violations, hits: [...] }. Only Varun can override a block.
    */
-  function checkRestrictions(personName, person, dates, restrictions) {
+  /** "HH:MM" to minutes; '' when not a time. */
+  function tmin(t) { return typeof t === 'string' && /^\d{2}:\d{2}$/.test(t) ? (+t.slice(0, 2)) * 60 + (+t.slice(3)) : ''; }
+  /**
+   * Owner 30 Nov 2026: a restriction can cover only part of the day (fromTime-toTime, e.g. a meeting).
+   * Such a window is always "no leave": a full day, and a half day whose 4 h 30 min touch the window, are not allowed.
+   * leave (optional): { kind, halfStart } of the request; without it the leave is taken as full days.
+   */
+  function checkRestrictions(personName, person, dates, restrictions, leave) {
     var out = { blocked: false, violations: 0, hits: [] };
     (restrictions || []).forEach(function (r) {
       if (r.on === false) return;
@@ -102,6 +109,16 @@
       if (!applies) return;
       var inside = dates.filter(function (d) { return d >= r.from && d <= r.to; });
       if (!inside.length) return;
+      var wFrom = tmin(r.fromTime), wTo = tmin(r.toTime);
+      if (wFrom !== '' && wTo !== '') {
+        if (leave && leave.kind === 'half' && tmin(leave.halfStart) !== '') {
+          var hs = tmin(leave.halfStart);
+          if (!(hs < wTo && hs + 270 > wFrom)) return; // this half day is outside the window
+        }
+        out.blocked = true;
+        out.hits.push({ id: r.id, dates: inside, rule: 'no-leave', message: 'Not allowed: nobody may be away ' + r.fromTime + '\u2013' + r.toTime + ' on these dates (' + r.note + ').' });
+        return;
+      }
       if (r.rule === 'violation') {
         out.violations += 1; // one violation per request per restriction
         out.hits.push({ id: r.id, dates: inside, rule: 'violation', message: 'Restricted period (' + r.note + '): leave here counts as 1 violation.' });
@@ -162,7 +179,7 @@
   }
 
   var api = { CFG: CFG, noticeType: noticeType, noticeRule: noticeRule, monthQuota: monthQuota, runLength: runLength, route: route,
-    emergencyStatus: emergencyStatus, isPenaltyEmergency: isPenaltyEmergency, checkRestrictions: checkRestrictions };
+    emergencyStatus: emergencyStatus, isPenaltyEmergency: isPenaltyEmergency, checkRestrictions: checkRestrictions, timeMin: tmin };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GJLeave = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

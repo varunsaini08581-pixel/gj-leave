@@ -451,7 +451,7 @@
     drawSeg();
     api('myRestrictions').then(function (list) {
       if (list.length) restr.replaceChildren(h('div', { class: 'warn', style: 'margin:0 0 12px' }, [h('strong', {}, 'Restricted dates'), h('ul', { class: 'list', style: 'margin-top:6px' }, list.map(function (r) {
-        return h('li', {}, niceDate(r.from) + ' to ' + niceDate(r.to) + ': ' + r.note + (r.rule === 'no-leave' ? ' (no leave)' : ' (leave counts as 1 violation)'));
+        return h('li', {}, niceDate(r.from) + ' to ' + niceDate(r.to) + ': ' + r.note + (r.fromTime ? ' (nobody may be away ' + r.fromTime + '\u2013' + r.toTime + ')' : r.rule === 'no-leave' ? ' (no leave)' : ' (leave counts as 1 violation)'));
       }))]));
     }).catch(function () {});
     api('myLeaves').then(function (list) {

@@ -286,7 +286,14 @@
    * 'violation' rule (owner, 20 Nov 2026): leave is allowed but counts as +1 violation. No money penalty.
    * Returns { blocked, violations, hits: [...] }. Only Varun can override a block.
    */
-  function checkRestrictions(personName, person, dates, restrictions) {
+  /** "HH:MM" to minutes; '' when not a time. */
+  function tmin(t) { return typeof t === 'string' && /^\d{2}:\d{2}$/.test(t) ? (+t.slice(0, 2)) * 60 + (+t.slice(3)) : ''; }
+  /**
+   * Owner 30 Nov 2026: a restriction can cover only part of the day (fromTime-toTime, e.g. a meeting).
+   * Such a window is always "no leave": a full day, and a half day whose 4 h 30 min touch the window, are not allowed.
+   * leave (optional): { kind, halfStart } of the request; without it the leave is taken as full days.
+   */
+  function checkRestrictions(personName, person, dates, restrictions, leave) {
     var out = { blocked: false, violations: 0, hits: [] };
     (restrictions || []).forEach(function (r) {
       if (r.on === false) return;
@@ -294,6 +301,16 @@
       if (!applies) return;
       var inside = dates.filter(function (d) { return d >= r.from && d <= r.to; });
       if (!inside.length) return;
+      var wFrom = tmin(r.fromTime), wTo = tmin(r.toTime);
+      if (wFrom !== '' && wTo !== '') {
+        if (leave && leave.kind === 'half' && tmin(leave.halfStart) !== '') {
+          var hs = tmin(leave.halfStart);
+          if (!(hs < wTo && hs + 270 > wFrom)) return; // this half day is outside the window
+        }
+        out.blocked = true;
+        out.hits.push({ id: r.id, dates: inside, rule: 'no-leave', message: 'Not allowed: nobody may be away ' + r.fromTime + '\u2013' + r.toTime + ' on these dates (' + r.note + ').' });
+        return;
+      }
       if (r.rule === 'violation') {
         out.violations += 1; // one violation per request per restriction
         out.hits.push({ id: r.id, dates: inside, rule: 'violation', message: 'Restricted period (' + r.note + '): leave here counts as 1 violation.' });
@@ -354,7 +371,7 @@
   }
 
   var api = { CFG: CFG, noticeType: noticeType, noticeRule: noticeRule, monthQuota: monthQuota, runLength: runLength, route: route,
-    emergencyStatus: emergencyStatus, isPenaltyEmergency: isPenaltyEmergency, checkRestrictions: checkRestrictions };
+    emergencyStatus: emergencyStatus, isPenaltyEmergency: isPenaltyEmergency, checkRestrictions: checkRestrictions, timeMin: tmin };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GJLeave = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
@@ -553,7 +570,7 @@
     Devices: ['id', 'personId', 'tokenHash', 'label', 'status', 'requestedAt', 'decidedAt', 'decidedBy', 'pinTries', 'pinLockedUntil', 'pinLockLevel', 'signedOut'],
     PayInfo: ['personId', 'fixedSalary', 'targetAllowance', 'disciplineBonus', 'dutyHours', 'updatedAt', 'updatedBy'],
     Rules: ['id', 'on', 'label', 'members', 'minPresent', 'rosterSundayException', 'emergencyIfAllPresent'],
-    Restrictions: ['id', 'from', 'to', 'note', 'rule', 'appliesTo', 'on', 'createdBy', 'createdAt'],
+    Restrictions: ['id', 'from', 'to', 'note', 'rule', 'appliesTo', 'on', 'createdBy', 'createdAt', 'fromTime', 'toTime'],
     LeaveRequests: ['id', 'personId', 'kind', 'dates', 'halfStart', 'reasonCode', 'reasonText', 'submittedAt', 'type',
       'noticeHours', 'run', 'route', 'status', 'approvals', 'extremeEmergency', 'emergencyNo', 'penaltyEmergency',
       'restrictionViolation', 'enteredBy', 'decidedAt', 'decidedBy', 'decisionReason', 'history', 'override', 'remindedAt', 'noticeAt',
@@ -587,7 +604,7 @@
   var BOOL_COLS = ['noApproval', 'noClash', 'noQuota', 'dressExempt', 'active', 'on', 'extremeEmergency', 'penaltyEmergency',
     'restrictionViolation', 'informed', 'signedOut'];
 
-  var SCHEMA_VERSION = 4;
+  var SCHEMA_VERSION = 5; // 5: Restrictions.fromTime / toTime (owner, 30 Nov 2026)
   // Tabs added after the first version: an older Sheet may rightly not have them yet. Every other
   // missing tab on a Sheet that is in use means a tab was renamed or deleted by hand.
   var TAB_SINCE = { Thumbs: 2 };
@@ -1382,6 +1399,22 @@
       .map(function (x) { return Object.assign({}, x, { emergencyIfAllPresent: list(x.emergencyIfAllPresent), rosterSundayException: list(x.rosterSundayException) }); });
     return all.length ? good : Clash.DEFAULT_RULES;
   }
+  /**
+   * Owner 30 Nov 2026: the "nobody may be away" time windows (meeting etc.) that hold for this person on this date.
+   * Returns [{ from: minutes, to: minutes, text: "15:00-16:00 (Meeting)" }].
+   */
+  function awayWindows(ctx, person, date) {
+    return restrictions(ctx).filter(function (r) {
+      if (r.on === false || date < r.from || date > r.to || Leave.timeMin(r.fromTime) === '' || Leave.timeMin(r.toTime) === '') return false;
+      return r.appliesTo ? r.appliesTo.indexOf(person.name) !== -1 : !person.noClash;
+    }).map(function (r) { return { from: Leave.timeMin(r.fromTime), to: Leave.timeMin(r.toTime), text: r.fromTime + '\u2013' + r.toTime + ' (' + r.note + ')' }; });
+  }
+  /** Fails when being away from fromMin to toMin (minutes of the day) touches such a window. */
+  function assertNotInWindow(ctx, person, date, fromMin, toMin) {
+    var hit = awayWindows(ctx, person, date).filter(function (w) { return fromMin < w.to && toMin > w.from; })[0];
+    if (hit) fail('BLOCKED', 'Not allowed: nobody may be away ' + hit.text + '. Only Varun can make an exception.');
+  }
+
   function restrictions(ctx) {
     return ctx.db.rows('Restrictions').filter(function (x) { return x && Cal.isDate(x.from) && Cal.isDate(x.to); })
       .map(function (x) { return Array.isArray(x.appliesTo) || x.appliesTo === null || x.appliesTo === undefined || x.appliesTo === '' ? x : Object.assign({}, x, { appliesTo: null }); });
@@ -1467,7 +1500,7 @@
 
     var people = peopleMap(ctx);
     var clash = Clash.checkRequest({ person: person.name, dates: dates, extremeEmergency: !!input.extremeEmergency }, people, approvedAway(ctx, exceptId), rules(ctx));
-    var restr = Leave.checkRestrictions(person.name, person, dates, restrictions(ctx));
+    var restr = Leave.checkRestrictions(person.name, person, dates, restrictions(ctx), { kind: input.kind, halfStart: input.halfStart });
 
     var approvedDates = [];
     others.forEach(function (r) { if (r.kind === 'full') approvedDates = approvedDates.concat(r.dates); });
@@ -1726,7 +1759,7 @@
     // A "+1 violation" restriction counts as it stands NOW, at the moment the leave is granted.
     var who = find(ctx, 'People', r.personId);
     if (who && r.route !== 'override') {
-      var rv = Leave.checkRestrictions(who.name, who, r.dates, restrictions(ctx)).violations > 0;
+      var rv = Leave.checkRestrictions(who.name, who, r.dates, restrictions(ctx), r).violations > 0;
       if (rv !== !!r.restrictionViolation) { ctx.db.update('LeaveRequests', r.id, { restrictionViolation: rv }); r = Object.assign({}, r, { restrictionViolation: rv }); }
     }
     syncLeaveViolations(ctx, r.personId);
@@ -1825,7 +1858,7 @@
         return out;
       }
       // A restriction added after the request was sent still holds: only Varun can override it.
-      var restr = Leave.checkRestrictions(person.name, person, r.dates, restrictions(ctx));
+      var restr = Leave.checkRestrictions(person.name, person, r.dates, restrictions(ctx), r);
       if (restr.blocked) fail('BLOCKED', restr.hits.filter(function (h) { return h.rule === 'no-leave'; })[0].message + ' Reject it, or Varun can override.');
 
       if (r.route === 'special') {
@@ -1910,7 +1943,7 @@
       // A leave that is still running is shortened. One that is completely over is cancelled as a whole (a correction by Aakash or Varun).
       if (gone.length && gone.length < r.dates.length) {
         // The leave has started: the days already taken stay as leave; only the days from today on are given back.
-        ctx.db.update('LeaveRequests', id, { dates: gone, run: gone.length, restrictionViolation: !!r.restrictionViolation && Leave.checkRestrictions(person.name, person, gone, restrictions(ctx)).violations > 0, history: addHistory(r.history, [{ at: ctx.now, by: actor.id, action: 'shortened', from: { dates: r.dates }, reason: reason || '' }]) });
+        ctx.db.update('LeaveRequests', id, { dates: gone, run: gone.length, restrictionViolation: !!r.restrictionViolation && Leave.checkRestrictions(person.name, person, gone, restrictions(ctx), r).violations > 0, history: addHistory(r.history, [{ at: ctx.now, by: actor.id, action: 'shortened', from: { dates: r.dates }, reason: reason || '' }]) });
         syncLeaveViolations(ctx, r.personId);
         allDates.forEach(function (d) { if (hooks.recountDay) hooks.recountDay(ctx, r.personId, d); });
         audit(ctx, actor.id, 'leave.shorten', id, { reason: reason || '', dates: gone });
@@ -1929,7 +1962,7 @@
 
   var api = { REASONS: REASONS, setPin: setPin, login: login, decideDevice: decideDevice, authenticate: authenticate,
     signOut: signOut, previewLeave: previewLeave, submitLeave: submitLeave, decideLeave: decideLeave, cancelLeave: cancelLeave, toMs: toMs,
-    _: { dutyOn: dutyOn, requestLimit: requestLimit, sentOnDay: sentOnDay, withdrawRow: withdrawRow, reviveRow: reviveRow, removedByVarun: removedByVarun, restrictions: restrictions, rules: rules, syncLeaveViolations: syncLeaveViolations, hist: addHistory, MAX_EDITS: MAX_EDITS, toldWithdrawn: toldWithdrawn, addDays: Cal.addDays, deciders: deciders, isEmergency: isEmergency, renumberEmergencies: renumberEmergencies, niceDates: niceDates, hooks: hooks, lockedMonths: lockedMonths, assertOpen: assertOpen, stamp: stamp, fail: fail, failKeep: failKeep, closedSet: closedSet, autoDays: autoDays, markAbsent: markAbsent, hasCheckIn: hasCheckIn, dayOver: dayOver,
+    _: { awayWindows: awayWindows, assertNotInWindow: assertNotInWindow, dutyOn: dutyOn, requestLimit: requestLimit, sentOnDay: sentOnDay, withdrawRow: withdrawRow, reviveRow: reviveRow, removedByVarun: removedByVarun, restrictions: restrictions, rules: rules, syncLeaveViolations: syncLeaveViolations, hist: addHistory, MAX_EDITS: MAX_EDITS, toldWithdrawn: toldWithdrawn, addDays: Cal.addDays, deciders: deciders, isEmergency: isEmergency, renumberEmergencies: renumberEmergencies, niceDates: niceDates, hooks: hooks, lockedMonths: lockedMonths, assertOpen: assertOpen, stamp: stamp, fail: fail, failKeep: failKeep, closedSet: closedSet, autoDays: autoDays, markAbsent: markAbsent, hasCheckIn: hasCheckIn, dayOver: dayOver,
       withdrawViolations: withdrawViolations, GRANTED: GRANTED, ABSENT: ABSENT, HALF_DAY_MINUTES: HALF_DAY_MINUTES, settingValue: settingValue, hhmmToMin: hhmmToMin, find: find, audit: audit, notify: notify, byRole: byRole, today: today, peopleMap: peopleMap, rules: rules,
       approvedAway: approvedAway, liveLeaves: liveLeaves, IST_OFFSET_MS: IST_OFFSET_MS,
       evaluate: evaluate, onGranted: onGranted, ruleLabel: ruleLabel, STATUS_FOR: STATUS_FOR, OPEN: OPEN } };
@@ -2079,6 +2112,8 @@
       if (minutes <= 0) H.fail('BLOCKED', a.kind === 'late' ? 'That time is not after your duty start.' : 'That time is not before your duty end.');
       if (minutes > Minutes.DEFAULTS.halfDayAfterMinutes) H.fail('BLOCKED', 'More than 2 hours is a half day. Please apply for a half-day leave.');
       if (punchesToday(ctx, actor.id, date, a.kind === 'late' ? 'in' : 'out').length) H.fail('BLOCKED', a.kind === 'late' ? 'You have already checked in.' : 'You have already checked out. An early leaving can be informed only before you leave.');
+      // Owner 30 Nov 2026: nobody may be away in a restricted time window (meeting etc.).
+      H.assertNotInWindow(ctx, person, date, a.kind === 'late' ? day.start : t, a.kind === 'late' ? t : day.end);
       if (date === H.today(ctx)) {
         if (a.kind === 'late' && nowMin(ctx) >= day.start) H.fail('BLOCKED', 'Duty has started. A late arrival can be informed only before duty start.');
         if (a.kind === 'early' && nowMin(ctx) > t) H.fail('BLOCKED', 'That time has passed.');
@@ -2114,6 +2149,10 @@
       // informed, and the clash rule (which is about letting someone go) has nothing left to stop.
       var happened = ctx.db.rows('DayMinutes').some(function (m) { return m.shortId === id; });
       if (approve && !happened) checkClashToday(ctx, H.find(ctx, 'People', q.personId), q.date, id);
+      if (approve && !happened && actor.role !== 'owner') {
+        var qd = expectedDay(ctx, H.find(ctx, 'People', q.personId), q.date), qt = hhmmToMin(q.time);
+        H.assertNotInWindow(ctx, H.find(ctx, 'People', q.personId), q.date, q.kind === 'late' ? qd.start : qt, q.kind === 'late' ? qt : qd.end);
+      }
       ctx.db.update('ShortRequests', id, { status: approve ? 'Approved' : 'Rejected', decidedAt: ctx.now, decidedBy: actor.id, decisionReason: reason || '' });
       // The person may already have arrived or left while this was pending: the day is counted again.
       recountDay(ctx, q.personId, q.date);
@@ -2401,6 +2440,7 @@
       if (!punchesToday(ctx, actor.id, date, 'in').length || punchesToday(ctx, actor.id, date, 'out').length) H.fail('BLOCKED', 'You are not checked in.');
       var busy = ctx.db.rows('Outings').some(function (o) { return o.personId === actor.id && o.date === date && (o.status === 'Pending' || o.status === 'Approved'); });
       if (busy) H.fail('BLOCKED', 'You already have an open going-out request.');
+      H.assertNotInWindow(ctx, person, date, nowMin(ctx), nowMin(ctx) + (+a.expectedMinutes));
       checkClashToday(ctx, person, date);
       var row = { id: ctx.env.randomId(), personId: actor.id, date: date, reason: String(a.reason).trim(), expectedMinutes: +a.expectedMinutes,
         requestedAt: ctx.now, status: 'Pending', approvedAt: '', approvedBy: '', decisionReason: '', backAt: '', confirmedAt: '',
@@ -2423,6 +2463,7 @@
       if (!approve && !String(reason || '').trim()) H.fail('REASON', 'A reason is required to reject.');
       if (approve && punchesToday(ctx, o.personId, o.date, 'out').length) H.fail('BLOCKED', 'This person has already checked out for the day. Reject the request.');
       if (approve) checkClashToday(ctx, H.find(ctx, 'People', o.personId), o.date, id);
+      if (approve && actor.role !== 'owner') H.assertNotInWindow(ctx, H.find(ctx, 'People', o.personId), o.date, nowMin(ctx), nowMin(ctx) + (+o.expectedMinutes || 1));
       // The outing clock starts at the approval time.
       ctx.db.update('Outings', id, approve ? { status: 'Approved', approvedAt: ctx.now, approvedBy: actor.id }
         : { status: 'Rejected', approvedBy: actor.id, decisionReason: reason });
@@ -3238,7 +3279,7 @@
         if (clash.ok) return;
         // Days of this leave that are already over were taken as approved leave and stay so: only the days from today on are given back.
         var taken = r.dates.filter(function (d) { return d < today; }), was = r.dates.slice(), back = was.filter(function (d) { return d >= today; });
-        if (taken.length) ctx.db.update('LeaveRequests', r.id, { dates: taken, run: taken.length, restrictionViolation: !!r.restrictionViolation && Leave.checkRestrictions(person.name, person, taken, H.restrictions(ctx)).violations > 0,
+        if (taken.length) ctx.db.update('LeaveRequests', r.id, { dates: taken, run: taken.length, restrictionViolation: !!r.restrictionViolation && Leave.checkRestrictions(person.name, person, taken, H.restrictions(ctx), r).violations > 0,
           history: H.hist(r.history, [{ at: ctx.now, by: actor.id, action: 'shortened – clash (rule changed)', from: { dates: r.dates } }]) });
         else ctx.db.update('LeaveRequests', r.id, { status: 'Rejected – clash', decisionReason: clash.blocks[0].message, decidedAt: ctx.now, decidedBy: 'system',
           history: H.hist(r.history, [{ at: ctx.now, by: actor.id, action: 'rejected – clash (rule changed)' }]) });
@@ -3287,14 +3328,20 @@
       if (Array.isArray(r.appliesTo) && !r.appliesTo.every(function (n) { return known.indexOf(n) !== -1; })) H.fail('BLOCKED', 'Choose people from the list.');
       need(r.note, 'Write a note, for example "Peak sales season".');
       if (r.rule !== 'no-leave' && r.rule !== 'violation') H.fail('BLOCKED', 'Choose the rule.');
+      // Owner 30 Nov 2026: a restriction may cover only part of each day (a meeting). Then nobody may be away in it at all.
+      var fromTime = r.fromTime || '', toTime = r.toTime || '';
+      if (fromTime || toTime) {
+        if (!Cal.isTime(fromTime) || !Cal.isTime(toTime) || toTime <= fromTime) H.fail('BLOCKED', 'Write both times as HH:MM, the end after the start.');
+        r.rule = 'no-leave';
+      }
       var usual = ctx.db.rows('People').filter(function (p) { return p.active !== false && p.role === 'staff' && !p.noClash; }).map(function (p) { return p.name; }).sort();
       var list = Array.isArray(r.appliesTo) && r.appliesTo.length ? r.appliesTo.slice().sort() : null;
       // The usual ticks (everyone except Anita and Muskan) are stored as "the default", so a person who joins later is covered too.
       if (list && JSON.stringify(list) === JSON.stringify(usual)) list = null;
-      var clean = { from: r.from, to: r.to, note: String(r.note).trim(), rule: r.rule, appliesTo: list, on: r.on !== false };
+      var clean = { from: r.from, to: r.to, note: String(r.note).trim(), rule: r.rule, appliesTo: list, on: r.on !== false, fromTime: fromTime, toTime: toTime };
       if (old) { ctx.db.update('Restrictions', r.id, clean); H.audit(ctx, actor.id, 'restrictions.update', r.id, clean); return { id: r.id }; }
       // The same new restriction sent twice (a retry) is one restriction.
-      var twin = ctx.db.rows('Restrictions').filter(function (x) { return x.from === clean.from && x.to === clean.to && x.note === clean.note && x.rule === clean.rule && x.on !== false && JSON.stringify(x.appliesTo || null) === JSON.stringify(clean.appliesTo); })[0];
+      var twin = ctx.db.rows('Restrictions').filter(function (x) { return x.from === clean.from && x.to === clean.to && x.note === clean.note && x.rule === clean.rule && (x.fromTime || '') === fromTime && (x.toTime || '') === toTime && x.on !== false && JSON.stringify(x.appliesTo || null) === JSON.stringify(clean.appliesTo); })[0];
       if (twin) return { id: twin.id, repeated: true };
       var id = 'R' + ctx.env.randomId().slice(0, 6);
       ctx.db.insert('Restrictions', Object.assign({ id: id, createdBy: actor.id, createdAt: ctx.now }, clean));
@@ -3467,7 +3514,7 @@
     return H.restrictions(ctx).filter(function (r) {
       if (r.on === false || r.to < today) return false;
       return r.appliesTo ? r.appliesTo.indexOf(me.name) !== -1 : !me.noClash;
-    }).map(function (r) { return { from: r.from, to: r.to, note: r.note, rule: r.rule }; });
+    }).map(function (r) { return { from: r.from, to: r.to, note: r.note, rule: r.rule, fromTime: r.fromTime || '', toTime: r.toTime || '' }; });
   }
 
   /** What the approver needs on a pending card: the rule result, who else is away, the person's month so far. */

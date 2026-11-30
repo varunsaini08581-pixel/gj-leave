@@ -86,7 +86,7 @@
     return H.restrictions(ctx).filter(function (r) {
       if (r.on === false || r.to < today) return false;
       return r.appliesTo ? r.appliesTo.indexOf(me.name) !== -1 : !me.noClash;
-    }).map(function (r) { return { from: r.from, to: r.to, note: r.note, rule: r.rule }; });
+    }).map(function (r) { return { from: r.from, to: r.to, note: r.note, rule: r.rule, fromTime: r.fromTime || '', toTime: r.toTime || '' }; });
   }
 
   /** What the approver needs on a pending card: the rule result, who else is away, the person's month so far. */

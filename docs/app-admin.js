@@ -363,16 +363,20 @@
     run(api('restrictions')).then(function (d) {
       var from = h('input', { type: 'date' }), to = h('input', { type: 'date' }), note = h('input', { placeholder: 'For example: Peak sales season', maxlength: 80 });
       var rule = h('select', {}, [h('option', { value: 'no-leave' }, 'No leave'), h('option', { value: 'violation' }, 'Leave allowed, counts as 1 violation')]);
+      // Owner 30 Nov 2026: only part of each day (a meeting): nobody may be away in it at all.
+      var fromT = h('input', { type: 'time' }), toT = h('input', { type: 'time' });
       var ticks = d.people.map(function (n) { var cb = h('input', { type: 'checkbox', class: 'tick' }); cb.checked = n !== 'Anita' && n !== 'Muskan'; return { name: n, cb: cb }; });
-      var cards = [back(), h('h1', {}, 'Restrictions'), h('p', { class: 'sub' }, 'Blackout dates. They show on the apply form before dates are picked.')];
-      cards.push(h('div', { class: 'card' }, [h('h2', {}, 'New restriction'), field('From', from), field('To', to), field('Note', note), field('Rule', rule), h('label', {}, 'Applies to'),
+      var cards = [back(), h('h1', {}, 'Restrictions'), h('p', { class: 'sub' }, 'Blackout dates, or a time of the day when nobody may be away. They show on the apply form before dates are picked. A "No leave" restriction cannot be approved by Aakash; only Varun can override it.')];
+      cards.push(h('div', { class: 'card' }, [h('h2', {}, 'New restriction'), field('From', from), field('To', to), field('Note', note), field('Rule', rule),
+        h('p', { class: 'muted', style: 'margin:10px 0 0' }, 'Only part of the day (for example a meeting)? Fill both times. Then nobody may be away in that time: no leave, no late arrival or early leaving, no going out. Leave both empty for the whole day.'),
+        h('div', { class: 'row', style: 'gap:10px' }, [field('From time', fromT), field('To time', toT)]), h('label', {}, 'Applies to'),
         h('div', {}, ticks.map(function (t) { return h('label', { style: 'font-weight:400;margin:6px 0' }, [t.cb, t.name]); })),
         h('div', { class: 'btns' }, button('Add restriction', 'primary', function () {
-          return run(api('saveRestriction', { from: from.value, to: to.value, note: note.value, rule: rule.value, appliesTo: ticks.filter(function (t) { return t.cb.checked; }).map(function (t) { return t.name; }) }), 'Added.').then(V.restrictions);
+          return run(api('saveRestriction', { from: from.value, to: to.value, note: note.value, rule: rule.value, fromTime: fromT.value, toTime: toT.value, appliesTo: ticks.filter(function (t) { return t.cb.checked; }).map(function (t) { return t.name; }) }), 'Added.').then(V.restrictions);
         }))]));
       d.list.slice().reverse().forEach(function (r) {
         cards.push(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('strong', {}, A.niceDate(r.from) + ' – ' + A.niceDate(r.to)), h('span', { class: 'chip ' + (r.on === false ? 'blue' : 'amber') }, r.on === false ? 'Off' : 'On')]),
-          h('p', {}, r.note + ' · ' + (r.rule === 'no-leave' ? 'No leave' : 'Leave = 1 violation')), h('p', { class: 'muted' }, 'Applies to: ' + (r.appliesTo ? r.appliesTo.join(', ') : 'all staff except Anita and Muskan')),
+          h('p', {}, r.note + ' · ' + (r.fromTime ? 'Nobody away ' + r.fromTime + '\u2013' + r.toTime : r.rule === 'no-leave' ? 'No leave' : 'Leave = 1 violation')), h('p', { class: 'muted' }, 'Applies to: ' + (r.appliesTo ? r.appliesTo.join(', ') : 'all staff except Anita and Muskan')),
           button(r.on === false ? 'Switch on' : 'Switch off', 'small', function () { return run(api('saveRestriction', Object.assign({}, r, { on: r.on === false })), 'Saved.').then(V.restrictions); })]));
       });
       show(cards);

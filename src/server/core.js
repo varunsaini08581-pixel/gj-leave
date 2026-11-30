@@ -280,6 +280,22 @@
       .map(function (x) { return Object.assign({}, x, { emergencyIfAllPresent: list(x.emergencyIfAllPresent), rosterSundayException: list(x.rosterSundayException) }); });
     return all.length ? good : Clash.DEFAULT_RULES;
   }
+  /**
+   * Owner 30 Nov 2026: the "nobody may be away" time windows (meeting etc.) that hold for this person on this date.
+   * Returns [{ from: minutes, to: minutes, text: "15:00-16:00 (Meeting)" }].
+   */
+  function awayWindows(ctx, person, date) {
+    return restrictions(ctx).filter(function (r) {
+      if (r.on === false || date < r.from || date > r.to || Leave.timeMin(r.fromTime) === '' || Leave.timeMin(r.toTime) === '') return false;
+      return r.appliesTo ? r.appliesTo.indexOf(person.name) !== -1 : !person.noClash;
+    }).map(function (r) { return { from: Leave.timeMin(r.fromTime), to: Leave.timeMin(r.toTime), text: r.fromTime + '\u2013' + r.toTime + ' (' + r.note + ')' }; });
+  }
+  /** Fails when being away from fromMin to toMin (minutes of the day) touches such a window. */
+  function assertNotInWindow(ctx, person, date, fromMin, toMin) {
+    var hit = awayWindows(ctx, person, date).filter(function (w) { return fromMin < w.to && toMin > w.from; })[0];
+    if (hit) fail('BLOCKED', 'Not allowed: nobody may be away ' + hit.text + '. Only Varun can make an exception.');
+  }
+
   function restrictions(ctx) {
     return ctx.db.rows('Restrictions').filter(function (x) { return x && Cal.isDate(x.from) && Cal.isDate(x.to); })
       .map(function (x) { return Array.isArray(x.appliesTo) || x.appliesTo === null || x.appliesTo === undefined || x.appliesTo === '' ? x : Object.assign({}, x, { appliesTo: null }); });
@@ -365,7 +381,7 @@
 
     var people = peopleMap(ctx);
     var clash = Clash.checkRequest({ person: person.name, dates: dates, extremeEmergency: !!input.extremeEmergency }, people, approvedAway(ctx, exceptId), rules(ctx));
-    var restr = Leave.checkRestrictions(person.name, person, dates, restrictions(ctx));
+    var restr = Leave.checkRestrictions(person.name, person, dates, restrictions(ctx), { kind: input.kind, halfStart: input.halfStart });
 
     var approvedDates = [];
     others.forEach(function (r) { if (r.kind === 'full') approvedDates = approvedDates.concat(r.dates); });
@@ -624,7 +640,7 @@
     // A "+1 violation" restriction counts as it stands NOW, at the moment the leave is granted.
     var who = find(ctx, 'People', r.personId);
     if (who && r.route !== 'override') {
-      var rv = Leave.checkRestrictions(who.name, who, r.dates, restrictions(ctx)).violations > 0;
+      var rv = Leave.checkRestrictions(who.name, who, r.dates, restrictions(ctx), r).violations > 0;
       if (rv !== !!r.restrictionViolation) { ctx.db.update('LeaveRequests', r.id, { restrictionViolation: rv }); r = Object.assign({}, r, { restrictionViolation: rv }); }
     }
     syncLeaveViolations(ctx, r.personId);
@@ -723,7 +739,7 @@
         return out;
       }
       // A restriction added after the request was sent still holds: only Varun can override it.
-      var restr = Leave.checkRestrictions(person.name, person, r.dates, restrictions(ctx));
+      var restr = Leave.checkRestrictions(person.name, person, r.dates, restrictions(ctx), r);
       if (restr.blocked) fail('BLOCKED', restr.hits.filter(function (h) { return h.rule === 'no-leave'; })[0].message + ' Reject it, or Varun can override.');
 
       if (r.route === 'special') {
@@ -808,7 +824,7 @@
       // A leave that is still running is shortened. One that is completely over is cancelled as a whole (a correction by Aakash or Varun).
       if (gone.length && gone.length < r.dates.length) {
         // The leave has started: the days already taken stay as leave; only the days from today on are given back.
-        ctx.db.update('LeaveRequests', id, { dates: gone, run: gone.length, restrictionViolation: !!r.restrictionViolation && Leave.checkRestrictions(person.name, person, gone, restrictions(ctx)).violations > 0, history: addHistory(r.history, [{ at: ctx.now, by: actor.id, action: 'shortened', from: { dates: r.dates }, reason: reason || '' }]) });
+        ctx.db.update('LeaveRequests', id, { dates: gone, run: gone.length, restrictionViolation: !!r.restrictionViolation && Leave.checkRestrictions(person.name, person, gone, restrictions(ctx), r).violations > 0, history: addHistory(r.history, [{ at: ctx.now, by: actor.id, action: 'shortened', from: { dates: r.dates }, reason: reason || '' }]) });
         syncLeaveViolations(ctx, r.personId);
         allDates.forEach(function (d) { if (hooks.recountDay) hooks.recountDay(ctx, r.personId, d); });
         audit(ctx, actor.id, 'leave.shorten', id, { reason: reason || '', dates: gone });
@@ -827,7 +843,7 @@
 
   var api = { REASONS: REASONS, setPin: setPin, login: login, decideDevice: decideDevice, authenticate: authenticate,
     signOut: signOut, previewLeave: previewLeave, submitLeave: submitLeave, decideLeave: decideLeave, cancelLeave: cancelLeave, toMs: toMs,
-    _: { dutyOn: dutyOn, requestLimit: requestLimit, sentOnDay: sentOnDay, withdrawRow: withdrawRow, reviveRow: reviveRow, removedByVarun: removedByVarun, restrictions: restrictions, rules: rules, syncLeaveViolations: syncLeaveViolations, hist: addHistory, MAX_EDITS: MAX_EDITS, toldWithdrawn: toldWithdrawn, addDays: Cal.addDays, deciders: deciders, isEmergency: isEmergency, renumberEmergencies: renumberEmergencies, niceDates: niceDates, hooks: hooks, lockedMonths: lockedMonths, assertOpen: assertOpen, stamp: stamp, fail: fail, failKeep: failKeep, closedSet: closedSet, autoDays: autoDays, markAbsent: markAbsent, hasCheckIn: hasCheckIn, dayOver: dayOver,
+    _: { awayWindows: awayWindows, assertNotInWindow: assertNotInWindow, dutyOn: dutyOn, requestLimit: requestLimit, sentOnDay: sentOnDay, withdrawRow: withdrawRow, reviveRow: reviveRow, removedByVarun: removedByVarun, restrictions: restrictions, rules: rules, syncLeaveViolations: syncLeaveViolations, hist: addHistory, MAX_EDITS: MAX_EDITS, toldWithdrawn: toldWithdrawn, addDays: Cal.addDays, deciders: deciders, isEmergency: isEmergency, renumberEmergencies: renumberEmergencies, niceDates: niceDates, hooks: hooks, lockedMonths: lockedMonths, assertOpen: assertOpen, stamp: stamp, fail: fail, failKeep: failKeep, closedSet: closedSet, autoDays: autoDays, markAbsent: markAbsent, hasCheckIn: hasCheckIn, dayOver: dayOver,
       withdrawViolations: withdrawViolations, GRANTED: GRANTED, ABSENT: ABSENT, HALF_DAY_MINUTES: HALF_DAY_MINUTES, settingValue: settingValue, hhmmToMin: hhmmToMin, find: find, audit: audit, notify: notify, byRole: byRole, today: today, peopleMap: peopleMap, rules: rules,
       approvedAway: approvedAway, liveLeaves: liveLeaves, IST_OFFSET_MS: IST_OFFSET_MS,
       evaluate: evaluate, onGranted: onGranted, ruleLabel: ruleLabel, STATUS_FOR: STATUS_FOR, OPEN: OPEN } };

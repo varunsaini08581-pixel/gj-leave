@@ -139,6 +139,8 @@
       if (minutes <= 0) H.fail('BLOCKED', a.kind === 'late' ? 'That time is not after your duty start.' : 'That time is not before your duty end.');
       if (minutes > Minutes.DEFAULTS.halfDayAfterMinutes) H.fail('BLOCKED', 'More than 2 hours is a half day. Please apply for a half-day leave.');
       if (punchesToday(ctx, actor.id, date, a.kind === 'late' ? 'in' : 'out').length) H.fail('BLOCKED', a.kind === 'late' ? 'You have already checked in.' : 'You have already checked out. An early leaving can be informed only before you leave.');
+      // Owner 30 Nov 2026: nobody may be away in a restricted time window (meeting etc.).
+      H.assertNotInWindow(ctx, person, date, a.kind === 'late' ? day.start : t, a.kind === 'late' ? t : day.end);
       if (date === H.today(ctx)) {
         if (a.kind === 'late' && nowMin(ctx) >= day.start) H.fail('BLOCKED', 'Duty has started. A late arrival can be informed only before duty start.');
         if (a.kind === 'early' && nowMin(ctx) > t) H.fail('BLOCKED', 'That time has passed.');
@@ -174,6 +176,10 @@
       // informed, and the clash rule (which is about letting someone go) has nothing left to stop.
       var happened = ctx.db.rows('DayMinutes').some(function (m) { return m.shortId === id; });
       if (approve && !happened) checkClashToday(ctx, H.find(ctx, 'People', q.personId), q.date, id);
+      if (approve && !happened && actor.role !== 'owner') {
+        var qd = expectedDay(ctx, H.find(ctx, 'People', q.personId), q.date), qt = hhmmToMin(q.time);
+        H.assertNotInWindow(ctx, H.find(ctx, 'People', q.personId), q.date, q.kind === 'late' ? qd.start : qt, q.kind === 'late' ? qt : qd.end);
+      }
       ctx.db.update('ShortRequests', id, { status: approve ? 'Approved' : 'Rejected', decidedAt: ctx.now, decidedBy: actor.id, decisionReason: reason || '' });
       // The person may already have arrived or left while this was pending: the day is counted again.
       recountDay(ctx, q.personId, q.date);
@@ -461,6 +467,7 @@
       if (!punchesToday(ctx, actor.id, date, 'in').length || punchesToday(ctx, actor.id, date, 'out').length) H.fail('BLOCKED', 'You are not checked in.');
       var busy = ctx.db.rows('Outings').some(function (o) { return o.personId === actor.id && o.date === date && (o.status === 'Pending' || o.status === 'Approved'); });
       if (busy) H.fail('BLOCKED', 'You already have an open going-out request.');
+      H.assertNotInWindow(ctx, person, date, nowMin(ctx), nowMin(ctx) + (+a.expectedMinutes));
       checkClashToday(ctx, person, date);
       var row = { id: ctx.env.randomId(), personId: actor.id, date: date, reason: String(a.reason).trim(), expectedMinutes: +a.expectedMinutes,
         requestedAt: ctx.now, status: 'Pending', approvedAt: '', approvedBy: '', decisionReason: '', backAt: '', confirmedAt: '',
@@ -483,6 +490,7 @@
       if (!approve && !String(reason || '').trim()) H.fail('REASON', 'A reason is required to reject.');
       if (approve && punchesToday(ctx, o.personId, o.date, 'out').length) H.fail('BLOCKED', 'This person has already checked out for the day. Reject the request.');
       if (approve) checkClashToday(ctx, H.find(ctx, 'People', o.personId), o.date, id);
+      if (approve && actor.role !== 'owner') H.assertNotInWindow(ctx, H.find(ctx, 'People', o.personId), o.date, nowMin(ctx), nowMin(ctx) + (+o.expectedMinutes || 1));
       // The outing clock starts at the approval time.
       ctx.db.update('Outings', id, approve ? { status: 'Approved', approvedAt: ctx.now, approvedBy: actor.id }
         : { status: 'Rejected', approvedBy: actor.id, decisionReason: reason });
