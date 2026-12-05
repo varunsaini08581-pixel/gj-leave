@@ -4100,7 +4100,7 @@
   /** Slow work that must not hold the lock: the photo upload. Runs after sign-in is checked, before the lock. */
   var PREPARE = {
     checkIn: function (ctx, actor, a) {
-      // The check-in photo is taken inside the app (back camera, landscape) and is required.
+      // The check-in photo is taken inside the app (a selfie since 5 Dec 2026) and is required.
       // An app from before the photo check-in sends no photo at all: it must update, it can never check in.
       if (!a.photo || !a.thumb) throw err('UPDATE', 'Please update the app: close it and open it again.');
       if (typeof a.photo !== 'string' || typeof a.thumb !== 'string' || a.photo.length > 900000 || a.thumb.length > 45000) throw err('BLOCKED', 'The photo is too large. Please try again.');

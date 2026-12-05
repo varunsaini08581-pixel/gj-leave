@@ -322,6 +322,8 @@ LIVE: server a46f8a7 (server version 10) deployed as web app version 2 (same /ex
 
 87. Owner 30 Nov 2026: the AUTOMATIC dress check is switched off (not reliable). The app no longer analyses the check-in photo, the server ignores a dress result from an old app (no flag, no alert to Aakash, nothing in Approvals), and old open dress flags no longer show. Dress stays a MANUAL check: Varun / Aakash record a "Dress" violation by hand as before. The code stays behind DRESS_CHECK_ON = false (attendance.js); the older dress tests switch it on for themselves.
 
+88. Owner 5 Dec 2026: check-in and check-out photos are a SELFIE now (front camera, any way up, preview mirrored, the photo itself not mirrored; a face oval guide; "your face inside the oval, with the shop visible behind you"). Before: back camera, landscape only, taken by another person or the tripod. Stamp, location, server time, full/thumbnail photos and Today at GJ unchanged. Client-only change (docs/); the server needs no new deployment.
+
 ## Next
 - Owner still to answer: late/early request still PENDING when the person arrives - is "approved later = informed, rejected = not informed" right? (built this way)
 - About 10 bug rounds with independent review agents (rule correctness; privacy and security; concurrency and dates; phone UI; upgrade and deploy safety; full shop-day simulation; edge cases; re-review of fixes). Done only when 2 rounds in a row have 0 Critical and 0 High.

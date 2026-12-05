@@ -1,6 +1,6 @@
 /**
- * Check-in photo (handoff 3.8): taken INSIDE the app, BACK camera only, LANDSCAPE only,
- * no gallery upload. A stamp is drawn on the photo like a "GPS camera" app.
+ * Check-in / check-out photo: taken INSIDE the app, no gallery upload. Owner 5 Dec 2026: a SELFIE with the
+ * front camera, any way up (before: back camera, landscape, taken by another person or a tripod). A stamp is drawn on the photo like a "GPS camera" app.
  * GJCamera.capture(opts) -> Promise<{ photo, thumb, dress, lat, lng, accuracy }>
  * opts: { name, deviceShort, serverOffsetMs, shopPoint, demo, dressCheck }
  */
@@ -25,17 +25,17 @@
   }
   function openCamera(demo) {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject(new Error('This browser cannot open the camera.'));
-    // Back camera only. "exact" means the front camera can never be offered.
-    return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { exact: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } }).catch(function (e) {
+    // Owner 5 Dec 2026: a selfie with the front camera (before: back camera only, taken by another person or a tripod).
+    return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'user' }, width: { ideal: 1920 }, height: { ideal: 1920 } } }).catch(function (e) {
       if (demo) return navigator.mediaDevices.getUserMedia({ audio: false, video: true }); // demo on a laptop only
       if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) throw new Error('Camera permission is off. Allow the camera for this app in the phone settings.');
-      throw new Error('The back camera was not found. A check-in photo must be taken with the back camera.');
+      throw new Error('The camera could not be opened. Close other apps that use the camera and try again.');
     });
   }
 
   /**
    * A real still photo where the browser can take one (Android Chrome: sharper, focused, full camera
-   * resolution), otherwise the current video frame. A still that is not landscape is not used.
+   * resolution), otherwise the current video frame. A still whose shape differs from the preview is not used.
    */
   function still(video, stream) {
     var frame = Promise.resolve(video);
@@ -43,7 +43,7 @@
       var track = stream && stream.getVideoTracks()[0];
       if (!track || typeof window.ImageCapture !== 'function' || typeof window.createImageBitmap !== 'function') return frame;
       var job = new window.ImageCapture(track).takePhoto().then(function (blob) { return createImageBitmap(blob); })
-        .then(function (bmp) { return bmp.width > bmp.height ? bmp : video; });
+        .then(function (bmp) { return (bmp.width > bmp.height) === (video.videoWidth > video.videoHeight) ? bmp : video; });
       var late = new Promise(function (ok) { setTimeout(function () { ok(video); }, 5000); });
       return Promise.race([job, late]).catch(function () { return video; });
     } catch (e) { return frame; }
@@ -53,9 +53,9 @@
     return new Promise(function (resolve, reject) {
       var wrap = el('div', 'position:fixed;inset:0;background:#000;z-index:50;display:flex;flex-direction:column;color:#fff;font:15px system-ui,sans-serif');
       var stage = el('div', 'position:relative;flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden');
-      var video = el('video', 'max-width:100%;max-height:100%'); video.setAttribute('playsinline', ''); video.muted = true; video.autoplay = true;
+      var video = el('video', 'max-width:100%;max-height:100%;transform:scaleX(-1)'); // a mirror, like every selfie camera; the photo itself is not mirrored video.setAttribute('playsinline', ''); video.muted = true; video.autoplay = true;
       var guide = el('div', 'position:absolute;inset:6%;border:2px dashed rgba(255,255,255,.75);border-radius:10px;pointer-events:none');
-      var figure = el('div', 'position:absolute;left:50%;top:12%;bottom:8%;width:14%;transform:translateX(-50%);border:2px solid rgba(255,255,255,.6);border-radius:40% 40% 8px 8px;pointer-events:none');
+      var figure = el('div', 'position:absolute;left:50%;top:14%;width:38%;height:44%;transform:translateX(-50%);border:2px solid rgba(255,255,255,.7);border-radius:50%;pointer-events:none'); // the face
       var hint = el('div', 'padding:10px 14px;text-align:center;background:#14213d', '');
       var bar = el('div', 'display:flex;gap:10px;padding:12px;background:#14213d;padding-bottom:calc(12px + env(safe-area-inset-bottom))');
       var cancel = el('button', 'flex:1;min-height:52px;border:0;border-radius:12px;font:inherit;font-weight:700;background:#e7ebf3;color:#14213d', 'Cancel');
@@ -65,7 +65,7 @@
       var stream = null, where = locate(), timer = null, done = false;
 
       function close() { done = true; clearInterval(timer); if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); wrap.remove(); }
-      function landscape() { return video.videoWidth > video.videoHeight; }
+      function landscape() { return video.videoWidth > 0 && video.videoHeight > 0; } // owner 5 Dec 2026: selfie, any way up
       function refresh() {
         var ok = landscape();
         // The guide and the outline sit on the picture itself, not on the black bars beside it.
@@ -73,11 +73,12 @@
         if (vr.width > 0 && vr.height > 0) {
           var x = vr.left - sr.left, y = vr.top - sr.top;
           guide.style.cssText += ';inset:auto;left:' + (x + vr.width * 0.04) + 'px;top:' + (y + vr.height * 0.05) + 'px;width:' + (vr.width * 0.92 - 4) + 'px;height:' + (vr.height * 0.90 - 4) + 'px';
-          figure.style.cssText += ';transform:none;bottom:auto;left:' + (x + vr.width * 0.43) + 'px;top:' + (y + vr.height * 0.12) + 'px;width:' + (vr.width * 0.14) + 'px;height:' + (vr.height * 0.80) + 'px';
+          var fw = Math.min(vr.width * 0.42, vr.height * 0.34), fh = fw * 1.3;
+          figure.style.cssText += ';transform:none;bottom:auto;left:' + (x + (vr.width - fw) / 2) + 'px;top:' + (y + vr.height * 0.12) + 'px;width:' + fw + 'px;height:' + fh + 'px';
         }
         shoot.disabled = !ok; shoot.style.opacity = ok ? '1' : '.45';
-        hint.textContent = ok ? (opts.label === 'Check-out' ? 'Check-out photo. ' : '') + 'Whole shop in the frame. ' + opts.name + ' standing inside the outline, head to toe. Photo taken by another person or the tripod.'
-          : 'Turn the phone sideways (landscape). A portrait photo is not accepted.';
+        hint.textContent = ok ? (opts.label === 'Check-out' ? 'Check-out selfie. ' : 'Check-in selfie. ') + opts.name + ': your face inside the oval, with the shop visible behind you.'
+          : 'Starting the camera…';
       }
       cancel.onclick = function () { close(); reject(new Error('Check-in photo cancelled.')); };
       shoot.onclick = function () {
@@ -87,7 +88,7 @@
         var canvas, g, w, hgt;
         still(video, stream).then(function (src) {
           var sw = src.width || video.videoWidth, sh = src.height || video.videoHeight;
-          var scale = Math.min(1, PHOTO_W / sw); w = Math.round(sw * scale); hgt = Math.round(sh * scale);
+          var scale = Math.min(1, PHOTO_W / Math.max(sw, sh)); w = Math.round(sw * scale); hgt = Math.round(sh * scale);
           canvas = document.createElement('canvas'); canvas.width = w; canvas.height = hgt;
           g = canvas.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, w, hgt);
           var dressJob = opts.dressCheck && window.GJDress ? window.GJDress.check(canvas, 12000) : Promise.resolve(null);
@@ -95,7 +96,7 @@
         }).then(function (r) {
           var pos = r[0], dress = r[1];
           // The small picture for "Today at GJ" is made from the clean photo, with its own short stamp that stays readable.
-          var t = document.createElement('canvas'); t.width = THUMB_W; t.height = Math.round(hgt * THUMB_W / w);
+          var tw = hgt > w ? 360 : THUMB_W; var t = document.createElement('canvas'); t.width = tw; t.height = Math.round(hgt * tw / w);
           var tg = t.getContext('2d'); tg.imageSmoothingQuality = 'high'; tg.drawImage(canvas, 0, 0, t.width, t.height);
           var tf = 13; tg.fillStyle = 'rgba(0,0,0,.62)'; tg.fillRect(0, t.height - tf * 1.8, t.width, tf * 1.8);
           tg.fillStyle = '#fff'; tg.font = '700 ' + tf + 'px system-ui, sans-serif'; tg.textBaseline = 'top'; tg.fillText((opts.label === 'Check-out' ? 'OUT · ' : '') + opts.name + ' · ' + stampTime(takenAt).slice(11, 16) + ' IST', 6, t.height - tf * 1.8 + tf * 0.4);

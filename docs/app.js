@@ -265,7 +265,7 @@
       if (tracked) {
         var c = h('div', { class: 'card' }, h('h2', {}, 'Attendance'));
         if (!t.checkIn) {
-          c.appendChild(h('p', {}, 'You have not checked in yet. The check-in photo is taken sideways (landscape) with the back camera, by another person or the tripod.'));
+          c.appendChild(h('p', {}, 'You have not checked in yet. Check in with a selfie inside the shop: your face clearly visible, the shop behind you.'));
           // A kept photo belongs to one person and one day: never offered to anybody else, or on another day.
           if (state.shot && !(state.shotFor && state.shotFor.id === state.me.id && state.shotFor.date === t.date)) { state.shot = null; state.shotFor = null; }
           if (state.shot) c.appendChild(h('div', { class: 'warn' }, ['Your photo is saved on this phone but was not sent. ', button('Send again', 'primary', function () {
@@ -280,7 +280,7 @@
                 if (res.flag) toast('Checked in. Flag: ' + res.flag.replace(/-/g, ' '), true);
                 VIEWS.home();
               }, function (e) {
-                // The photo is kept: it can be sent again without setting up the second person or the tripod once more.
+                // The photo is kept: it can be sent again without taking it once more.
                 if (e.code === 'NET' || e.code === 'SERVER' || e.code === 'ERROR') { state.shot = shot; state.shotFor = { id: state.me.id, date: t.date }; VIEWS.home(); }
                 throw e;
               });
@@ -313,7 +313,7 @@
             };
             if (state.outShot && !(state.outShotFor && state.outShotFor.id === state.me.id && state.outShotFor.date === t.date)) { state.outShot = null; state.outShotFor = null; }
             if (state.outShot) c.appendChild(h('div', { class: 'warn' }, ['Your check-out photo is saved on this phone but was not sent. ', button('Send again', 'primary', function () { return sendOut(state.outShot); })]));
-            c.appendChild(h('p', { class: 'muted' }, 'The check-out photo is taken inside the shop, sideways (landscape), with the back camera, like the check-in photo.'));
+            c.appendChild(h('p', { class: 'muted' }, 'Check out with a selfie inside the shop, like the check-in.'));
             // Before duty end this ends the day and the missing time is counted: ask once more.
             c.appendChild(h('div', { class: 'btns' }, earlyBy > 0
               ? confirmButton('Check out', '', 'Duty ends at ' + state.me.dutyEnd + '. Tap again to check out ' + (earlyBy >= 60 ? Math.floor(earlyBy / 60) + ' h ' + (earlyBy % 60) + ' min' : earlyBy + ' min') + ' early', doOut)
