@@ -341,3 +341,4 @@ LIVE: server 3b2c8c4 deployed as web app version 4 on 26 Nov 2026 19:49 IST (sam
 LIVE: server 7b10eb7 saved in the live project and deployed as web app version 5 on 30 Nov 2026 00:49 IST (fewer owner e-mails; the e-mail timer runs the saved code).
 LIVE: server b788232 saved, setupOrUpgrade run (added Restrictions.fromTime, toTime; schema 5) and deployed as web app version 6 on 30 Nov 2026 16:21 IST.
 LIVE: server 34ae845 (automatic dress check off) saved and deployed as web app version 7 on 30 Nov 2026 16:28 IST.
+LIVE DATA 6 Dec 2026: owner asked for 6 and 7 Dec 2026 as shop-closed days; written to Settings.closedDays = ["2026-12-06","2026-12-07"] directly in the live Sheet (nothing had been counted on 6 Dec yet).
