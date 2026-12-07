@@ -26,7 +26,7 @@
   function openCamera(demo) {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject(new Error('This browser cannot open the camera.'));
     // Owner 5 Dec 2026: a selfie with the front camera (before: back camera only, taken by another person or a tripod).
-    return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'user' }, width: { ideal: 1920 }, height: { ideal: 1920 } } }).catch(function (e) {
+    return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'user' }, width: { ideal: 1920 }, height: { ideal: 1080 } } }).catch(function (e) {
       if (demo) return navigator.mediaDevices.getUserMedia({ audio: false, video: true }); // demo on a laptop only
       if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) throw new Error('Camera permission is off. Allow the camera for this app in the phone settings.');
       throw new Error('The camera could not be opened. Close other apps that use the camera and try again.');
@@ -34,20 +34,22 @@
   }
 
   /**
-   * A real still photo where the browser can take one (Android Chrome: sharper, focused, full camera
-   * resolution), otherwise the current video frame. A still whose shape differs from the preview is not used.
+   * Owner 7 Dec 2026: the photo is always the camera preview frame. The "real still" (ImageCapture.takePhoto) gave
+   * a completely black photo with the front camera on some Android phones, so it is not used any more.
    */
-  function still(video, stream) {
-    var frame = Promise.resolve(video);
+  function still(video) { return Promise.resolve(video); }
+
+  /** Average brightness (0-255) of a picture, from a tiny copy. Used to never send a black photo. */
+  function brightness(src) {
     try {
-      var track = stream && stream.getVideoTracks()[0];
-      if (!track || typeof window.ImageCapture !== 'function' || typeof window.createImageBitmap !== 'function') return frame;
-      var job = new window.ImageCapture(track).takePhoto().then(function (blob) { return createImageBitmap(blob); })
-        .then(function (bmp) { return (bmp.width > bmp.height) === (video.videoWidth > video.videoHeight) ? bmp : video; });
-      var late = new Promise(function (ok) { setTimeout(function () { ok(video); }, 5000); });
-      return Promise.race([job, late]).catch(function () { return video; });
-    } catch (e) { return frame; }
+      var c = document.createElement('canvas'); c.width = 24; c.height = 24;
+      var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(src, 0, 0, 24, 24);
+      var d = x.getImageData(0, 0, 24, 24).data, sum = 0;
+      for (var i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      return sum / (d.length / 4);
+    } catch (e) { return 255; } // cannot measure: do not block
   }
+  var DARK = 8; // a picture this dark is black: the camera had not started, or the lens is covered
 
   function capture(opts) {
     return new Promise(function (resolve, reject) {
@@ -65,8 +67,12 @@
       var stream = null, where = locate(), timer = null, done = false;
 
       function close() { done = true; clearInterval(timer); if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); wrap.remove(); }
-      function landscape() { return video.videoWidth > 0 && video.videoHeight > 0; } // owner 5 Dec 2026: selfie, any way up
+      var shownAt = Date.now(), live = false;
+      // Owner 7 Dec 2026: the button works only once the camera really shows a picture (not a black screen).
+      function landscape() { return live; }
       function refresh() {
+        if (reviewing) return;
+        live = video.readyState >= 2 && video.videoWidth > 0 && brightness(video) > DARK;
         var ok = landscape();
         // The guide and the outline sit on the picture itself, not on the black bars beside it.
         var vr = video.getBoundingClientRect(), sr = stage.getBoundingClientRect();
@@ -78,7 +84,7 @@
         }
         shoot.disabled = !ok; shoot.style.opacity = ok ? '1' : '.45';
         hint.textContent = ok ? (opts.label === 'Check-out' ? 'Check-out selfie. ' : 'Check-in selfie. ') + opts.name + ': your face inside the oval, with the shop visible behind you.'
-          : 'Starting the camera…';
+          : (Date.now() - shownAt > 6000 ? 'The camera picture is black. Wipe the front camera, move to the light, or close and open the app again.' : 'Starting the camera…');
       }
       cancel.onclick = function () { close(); reject(new Error('Check-in photo cancelled.')); };
       shoot.onclick = function () {
@@ -86,11 +92,16 @@
         shoot.disabled = true; hint.textContent = 'Saving the photo…';
         var takenAt = Date.now() + (opts.serverOffsetMs || 0); // server time, never the phone clock
         var canvas, g, w, hgt;
-        still(video, stream).then(function (src) {
-          var sw = src.width || video.videoWidth, sh = src.height || video.videoHeight;
+        function grab(tries) {
+          var sw = video.videoWidth, sh = video.videoHeight;
           var scale = Math.min(1, PHOTO_W / Math.max(sw, sh)); w = Math.round(sw * scale); hgt = Math.round(sh * scale);
           canvas = document.createElement('canvas'); canvas.width = w; canvas.height = hgt;
-          g = canvas.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, w, hgt);
+          g = canvas.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(video, 0, 0, w, hgt);
+          if (brightness(canvas) > DARK) return Promise.resolve();
+          if (tries <= 0) return Promise.reject(Object.assign(new Error('dark'), { dark: true }));
+          return new Promise(function (ok) { setTimeout(ok, 400); }).then(function () { return grab(tries - 1); });
+        }
+        grab(4).then(function () {
           var dressJob = opts.dressCheck && window.GJDress ? window.GJDress.check(canvas, 12000) : Promise.resolve(null);
           return Promise.all([where, dressJob]);
         }).then(function (r) {
@@ -119,12 +130,34 @@
           for (var ti = 0; ti < tq.length && (!thumb || thumb.length > 42000); ti++) thumb = t.toDataURL('image/jpeg', tq[ti]); // must fit in one Sheet cell
           var out = { photo: photo, thumb: thumb, dress: dress || undefined };
           if (pos) { out.lat = pos.lat; out.lng = pos.lng; out.accuracy = pos.accuracy; }
-          close(); resolve(out);
-        }).catch(function (e) { close(); reject(e); });
+          review(out);
+        }).catch(function (e) {
+          if (e && e.dark) { shoot.disabled = false; hint.textContent = 'The photo came out black. Wipe the front camera, move to the light and take it again.'; return; }
+          close(); reject(e);
+        });
       };
+      // Owner 7 Dec 2026: the person sees the photo before it is sent, and can take it again.
+      var reviewing = false;
+      function review(out) {
+        reviewing = true;
+        var pane = el('div', 'position:absolute;inset:0;background:#000;display:flex;align-items:center;justify-content:center');
+        var pic = el('img', 'max-width:100%;max-height:100%;object-fit:contain'); pic.src = out.photo; pane.appendChild(pic);
+        stage.appendChild(pane);
+        hint.textContent = 'Check the photo: your face and the shop must be clear. Not clear? Take it again.';
+        var retake = el('button', 'flex:1;min-height:52px;border:0;border-radius:12px;font:inherit;font-weight:700;background:#e7ebf3;color:#14213d', 'Retake');
+        var use = el('button', 'flex:2;min-height:52px;border:0;border-radius:12px;font:inherit;font-weight:700;background:#16a34a;color:#fff', 'Use this photo');
+        cancel.style.display = 'none'; shoot.style.display = 'none'; bar.appendChild(retake); bar.appendChild(use);
+        retake.onclick = function () { pane.remove(); retake.remove(); use.remove(); cancel.style.display = ''; shoot.style.display = ''; shoot.disabled = false; reviewing = false; refresh(); };
+        use.onclick = function () { close(); resolve(out); };
+      }
       openCamera(opts.demo).then(function (s) {
         if (done) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
-        stream = s; video.srcObject = s; refresh(); timer = setInterval(refresh, 400);
+        stream = s; video.srcObject = s;
+        // Owner 7 Dec 2026: start the picture ourselves. Some phones (battery saver, data saver) do not start a
+        // camera preview by themselves, which left a black preview and a black photo.
+        var kick = function () { var pr = video.play(); if (pr && pr.catch) pr.catch(function () { /* tried again below */ }); };
+        video.onloadedmetadata = kick; kick();
+        refresh(); timer = setInterval(function () { if (video.paused && !reviewing) kick(); refresh(); }, 400);
       }).catch(function (e) { close(); reject(e); });
     });
   }
