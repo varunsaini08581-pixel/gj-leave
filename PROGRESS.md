@@ -346,3 +346,12 @@ LIVE: server 34ae845 (automatic dress check off) saved and deployed as web app v
 LIVE DATA 6 Dec 2026: owner asked for 6 and 7 Dec 2026 as shop-closed days; written to Settings.closedDays = ["2026-12-06","2026-12-07"] directly in the live Sheet (nothing had been counted on 6 Dec yet).
 LIVE DATA 8 Dec 2026 00:40 IST (owner): Bhawna fully removed: her open absences of 2 and 3 Dec taken back (Cancelled, 'Bhawna has left the job') and those 2 violations removed; she stays inactive (history kept). New staff Ashu added directly in the People sheet: id ashu-7c2e, group Calls, 09:30-18:30, Sunday off 3rd+4th (Bhawna's slot; owner to confirm), email ashutoshnim797@gmail.com, phone 7056397060, joinedOn 2026-12-08. PIN to be made by Varun (More > Set a PIN); phone to be approved by Varun/Aakash. Clash rule C2 (Calls) still off; Sales emergency rule needs only Pooja.
 LIVE DATA 8 Dec 2026 02:05 IST (owner confirmed Ashu does the calling work, Bhawna's replacement): Rules C2 (Calls) switched back on, members ["Ashu","Pooja"], minPresent 1 (Ashu and Pooja cannot both be away). C1 (Sales) emergencyIfAllPresent changed to ["Ashu","Pooja"]. Takes effect within 10 minutes (cache). Ashu's hours and Sunday off still the placeholders (09:30-18:30, 3rd+4th).
+
+### 9 Dec 2026 – redesign (beta test link, NOT live)
+- Owner's master prompt (UI/UX redesign + gamification + speed). Owner chose "Pehle test link" and "Sabko sabka" (everyone sees everyone's level/XP/streak/badges; never leave, violations or pay).
+- Beta at docs/beta/ → https://varunsaini08581-pixel.github.io/gj-leave/beta/ (demo: ?demo=1). Live app docs/ unchanged.
+- New design system (styles.css), Lucide icons (icons.js, ISC), redesigned Today / Apply / My month / Approvals / More, grouped menu with Owner tags, restyled board and manager screens. Same API calls and logic.
+- New read-only server action `progress` (src/server/progress.js, SERVER_VERSION 11). NOT deployed yet: deploy only after the owner says yes to the beta. Until then beta hides the progress card.
+- Tests: 498 (10 progress tests; beta-phone.test.js re-runs the live phone-app suites against docs/beta). All pass.
+- Review rounds and speed: docs/beta/REVIEW_LOG.md, docs/beta/PERF.md (honest: 10–60 ms slower to draw on a 4× slowed CPU; My month instant on real network).
+- Going live later: deploy server, then copy docs/beta over docs (keep demo path, drop the two .md files).

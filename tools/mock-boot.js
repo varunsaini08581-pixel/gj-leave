@@ -36,6 +36,27 @@
   root.GJMock = {
     data: data,
     handle: function (request) { return JSON.parse(JSON.stringify(root.GJApi.handle({ db: db, now: Date.now(), env: env }, request))); },
+    // Beta demo only: about 5 weeks of past attendance so the progress screens have something to show.
+    seedHistory: function () {
+      if (data.Punches.some(function (x) { return x.id.indexOf('hist') === 0; })) return;
+      if (typeof location !== 'undefined' && /noseed/.test(location.search)) return; // speed measurements: same data as the live demo
+      var IST = 5.5 * 3600000, today = new Date(Date.now() + IST).toISOString().slice(0, 10), k = 0;
+      var add = function (d, n) { return new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10) + n)).toISOString().slice(0, 10); };
+      var at = function (d, t) { return Date.parse(d + 'T' + t + ':00+05:30'); };
+      var mm = function (t, plus) { var m = +t.slice(0, 2) * 60 + +t.slice(3) + plus; return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2); };
+      data.People.filter(function (p) { return p.role === 'staff'; }).forEach(function (p, pi) {
+        for (var i = 36; i >= 1; i--) {
+          var d = add(today, -i);
+          if (root.GJCalendar.isRosterOff(p, d)) continue;
+          var r = (pi * 7 + i * 13) % 23;
+          if (r === 5 && pi % 3 === 0) continue; // an absence now and then
+          var late = r === 3 || r === 11 && pi % 2 ? 25 : 0;
+          db.insert('Punches', { id: 'hist' + (++k), personId: p.id, date: d, kind: 'in', at: at(d, mm(p.dutyStart, late ? late : -5)), flag: '' });
+          db.insert('Punches', { id: 'hist' + (++k), personId: p.id, date: d, kind: 'out', at: at(d, mm(p.dutyEnd, 4)), flag: '' });
+          if (late) db.insert('DayMinutes', { id: 'hist' + (++k), personId: p.id, date: d, kind: 'late', minutes: late, informed: r === 3, statedMinutes: '', source: '', note: '', shortId: '' });
+        }
+      });
+    },
     approveDevices: function () { data.Devices.forEach(function (d) { if (d.status === 'pending') d.status = 'approved'; }); }
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

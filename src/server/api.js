@@ -12,9 +12,10 @@
   var Att = (typeof require !== 'undefined') ? require('./attendance.js') : root.GJAttendance;
   var Admin = (typeof require !== 'undefined') ? require('./admin.js') : root.GJAdmin;
   var Views = (typeof require !== 'undefined') ? require('./views.js') : root.GJViews;
+  var Progress = (typeof require !== 'undefined') ? require('./progress.js') : root.GJProgressSrv;
 
   var MIN_CLIENT_VERSION = 1; // version gate: an old cached app must update before it can do anything
-  var SERVER_VERSION = 10;    // goes up with every server release; the phone shows it under More
+  var SERVER_VERSION = 11;    // goes up with every server release; the phone shows it under More
   var Schema = (typeof require !== 'undefined') ? require('./schema.js') : root.GJSchema;
   var Leave = (typeof require !== 'undefined') ? require('../rules/leave.js') : root.GJLeave;
 
@@ -219,6 +220,8 @@
     setSetting: function (ctx, actor, a) { return Admin.setSetting(ctx, actor, a.key, a.value); },
     setShopPoint: function (ctx, actor, a) { return Admin.setShopPoint(ctx, actor, a.samples); },
     board: function (ctx, actor) { return Views.board(ctx, actor); },
+    // Levels, XP, streaks, badges (owner 9 Dec 2026: everyone sees everyone's progress; never leave, violation or pay).
+    progress: function (ctx, actor) { return Progress.progress(ctx, actor); },
     todayAtGJ: function (ctx, actor, a) { return Views.todayAtGJ(ctx, actor, a && a.date); },
     calendar: function (ctx, actor, a) { return Views.calendar(ctx, actor, a.month); },
     myRestrictions: function (ctx, actor) { return Views.myRestrictions(ctx, actor); },
@@ -244,7 +247,7 @@
 
   // Actions that only read. Everything else changes data and runs, from start to end, inside the server lock.
   var READ_ONLY = { violations: 1, me: 1, previewLeave: 1, myLeaves: 1, pending: 1, effect: 1, photo: 1, myMonth: 1, today: 1, approvals: 1, incidentItems: 1,
-    disputes: 1, staffLeaves: 1, getSettings: 1, restrictions: 1, board: 1, todayAtGJ: 1, inShopNow: 1, calendar: 1, myRestrictions: 1, monthReport: 1, devices: 1, notifications: 1 };
+    disputes: 1, staffLeaves: 1, getSettings: 1, restrictions: 1, board: 1, todayAtGJ: 1, inShopNow: 1, calendar: 1, myRestrictions: 1, monthReport: 1, devices: 1, notifications: 1, progress: 1 };
   var JPEG = /^data:image\/jpeg;base64,[A-Za-z0-9+\/]+=*$/;
   var TEXT_ARGS = ['reason', 'note', 'text', 'reasonText', 'overrideReason', 'label', 'deviceLabel', 'reasonCode', 'email', 'phone', 'halfStart', 'photoId', 'name', 'group',
     'dutyStart', 'dutyEnd', 'time', 'date', 'month', 'item', 'from', 'to', 'correctedTime', 'calledAt', 'joinedOn', 'kind', 'forPersonId', 'personId', 'id', 'key'];
