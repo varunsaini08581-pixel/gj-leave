@@ -62,8 +62,11 @@
   function show(nodes) {
     // A redraw that comes from the automatic refresh: dropped when the person has started to fill something in
     // meanwhile; the card in the middle of the screen stays where it is, also when a new card arrives above it.
-    var auto = state.auto === state.gen + 1; state.auto = 0;
+    var cached = !!state.cachePass && state.cachePass === state.gen, fresh = !cached && !!state.fromCache && state.fromCache === state.gen;
+    var auto = state.auto === state.gen + 1 || fresh; state.auto = 0;
+    if (fresh) { state.fromCache = 0; staleUI(false); }
     state.loading = false;
+    if (cached) { state.fromCache = state.gen; staleUI(true); }
     if (auto && typing()) return;
     var y = auto ? (window.scrollY || 0) : 0, anchor = null;
     if (auto && state.tab === 'approve' && document.elementFromPoint) { // Approvals: cards arrive and leave; Today keeps its plain scroll position
@@ -88,6 +91,7 @@
   /** A screen that could not load: say so, and offer to try again (never an endless "Loading"). */
   function showLoadError(message) {
     var again = state.reload;
+    if (app.classList && app.classList.contains('stale')) { state.fromCache = 0; staleUI(false, true); toast('No connection: this is the last saved copy.', true); return; }
     show([h('div', { class: 'card' }, [h('div', { class: 'empty' }, [I('refresh', 30), h('b', {}, 'Could not load'), h('div', {}, message || 'Check the connection and try again.')]),
       h('div', { class: 'btns' }, [button('Try again', 'primary', function () { if (again) again(); }), state.tab === 'more' && state.sub ? button('‹ Back', '', function () { go('more'); }) : null])])]);
   }
@@ -133,7 +137,7 @@
     // No connection: the server could not be told, so the phone is NOT shown as signed out (its token would still open the account).
     var done = state.session.deviceToken ? api('signOut') : Promise.resolve();
     keepToken(state.session.personId, state.session.deviceToken);
-    return done.then(function () { saveSession({ personId: state.session.personId }); state.me = null; },
+    return done.then(function () { saveSession({ personId: state.session.personId }); state.me = null; forgetAll(); },
       function (e) { if (e && e.code === 'AUTH') { saveSession({ personId: state.session.personId }); state.me = null; return; } toast('Not signed out: no connection. Try again when the phone is online.'); throw e; });
   }
   function saveSession(s) { state.session = s; try { localStorage.setItem(DEMO ? 'gjleave.demo' : 'gjleave.session', JSON.stringify(s)); } catch (e) { /* stays in memory */ } }
@@ -153,12 +157,51 @@
 
   // ---------- API ----------
   // Answers of these calls only fill a screen. If the person has moved to another screen meanwhile, the answer is dropped.
-  var MONTH_CACHE = {};
-  // Writing anything makes every kept copy of a month page old.
-  function forgetKept() { MONTH_CACHE = {}; }
   var READS = { today: 1, notifications: 1, approvals: 1, myMonth: 1, myLeaves: 1, myRestrictions: 1, board: 1, todayAtGJ: 1, calendar: 1, monthReport: 1, getSettings: 1,
     restrictions: 1, incidentItems: 1, disputes: 1, devices: 1, pending: 1, staffLeaves: 1 };
   var NEVER = { then: function () { return NEVER; }, catch: function () { return NEVER; } };
+  // ---------- speed: the last answers are kept on this phone (for the person signed in only) ----------
+  // A screen is drawn at once from them, then from the server's fresh answer (about 1.5 s later). Nothing is ever
+  // decided from a kept copy: every action goes to the server, and buttons wait until the fresh copy is in.
+  var KEEP = { me: 1, progress: 1 }; Object.keys(READS).forEach(function (k) { KEEP[k] = 1; });
+  var KEEP_MS = 24 * 3600000, KEPT = null, KEPT_KEY = DEMO ? 'gjleave.demo.kept' : 'gjleave.kept', keptTimer = null;
+  function kept() {
+    if (KEPT && KEPT.who === state.session.personId) return KEPT;
+    try { KEPT = JSON.parse(localStorage.getItem(KEPT_KEY)); } catch (e) { KEPT = null; }
+    if (!KEPT || KEPT.who !== state.session.personId || typeof KEPT.v !== 'object' || !KEPT.v) KEPT = { who: state.session.personId, v: {} };
+    return KEPT;
+  }
+  function keyOf(action, args) { return action + '|' + JSON.stringify(args || {}); }
+  function keep(key, data) {
+    if (!state.session.personId) return;
+    kept().v[key] = { d: data, at: Date.now() };
+    clearTimeout(keptTimer); keptTimer = setTimeout(function () {
+      try { var t = JSON.stringify(KEPT); if (t.length > 1500000) { KEPT.v = {}; t = JSON.stringify(KEPT); } localStorage.setItem(KEPT_KEY, t); } catch (e) { /* only a speed-up */ }
+    }, 300);
+  }
+  function forgetAll() { KEPT = { who: state.session.personId, v: {} }; try { localStorage.removeItem(KEPT_KEY); } catch (e) { /* fine */ } }
+  /** Draws a screen twice: at once from the kept copy (if there is one), then from the server. */
+  function twoPass(fn) {
+    var gen = state.gen;
+    state.cachePass = gen;
+    try { fn(); } catch (e) { /* the server pass below draws it */ }
+    setTimeout(function () { if (state.cachePass === gen) state.cachePass = 0; if (gen === state.gen) fn(); }, 0);
+  }
+  var staleTimer = null;
+  function staleUI(on, offline) {
+    if (!app.classList) return;
+    app.classList.toggle('stale', !!on); app.classList.toggle('stale-off', !!offline);
+    clearTimeout(staleTimer);
+    if (on) { var g = state.gen; staleTimer = setTimeout(function () { if (state.fromCache === g) { state.fromCache = 0; staleUI(false); } }, 10000); }
+    if (offline) staleTimer = setTimeout(function () { app.classList.remove('stale-off'); }, 6000);
+  }
+  // While a kept copy is on screen, a tap on a button waits for the fresh copy (a second or two).
+  if (app.addEventListener) app.addEventListener('click', function (ev) {
+    if (!state.fromCache || state.fromCache !== state.gen) return;
+    var b = ev.target && ev.target.closest ? ev.target.closest('button, a') : null;
+    if (!b || /\bback\b/.test(b.className || '')) return;
+    ev.preventDefault(); ev.stopPropagation(); toast('Updating\u2026 one moment.');
+  }, true);
   function post(body) {
     if (DEMO) return Promise.resolve().then(function () { return window.GJMock.handle(body); }).then(null, function () { var e = new Error('No connection, or the server took too long. Please try again.'); e.code = 'NET'; throw e; });
     var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -170,8 +213,13 @@
   function api(action, args) {
     var body = { action: action, args: args || {}, clientVersion: CLIENT_VERSION, personId: state.session.personId, deviceToken: state.session.deviceToken };
     var gen = state.gen, read = READS[action] === 1;
-    if (!read && action !== 'progress') forgetKept();
+    // Speed: while a screen is first drawn from the copy kept on this phone, a read is answered from that copy.
+    if (state.cachePass && state.cachePass === gen) {
+      var hit = KEEP[action] && kept().v[keyOf(action, args)];
+      return hit && Date.now() - hit.at < KEEP_MS ? Promise.resolve(JSON.parse(JSON.stringify(hit.d))) : NEVER;
+    }
     return post(body).then(function (res) {
+      if (res.ok && KEEP[action]) keep(keyOf(action, args), res.data);
       if (read && gen !== state.gen) return NEVER; // the person is on another screen now
       if (res.ok) return res.data;
       if (res.code === 'AUTH') { state.me = null; viewLogin(); }
@@ -184,6 +232,7 @@
       var e = new Error(res.message); e.code = res.code; throw e;
     }).then(null, function (e) {
       if (read && gen !== state.gen) return NEVER;
+      if (read && state.fromCache === gen) { state.fromCache = 0; staleUI(false, true); } // no fresh copy: the saved one stays, usable
       if (read && state.loading && e.code !== 'AUTH' && e.code !== 'UPDATE') showLoadError(e.message);
       throw e;
     });
@@ -221,7 +270,7 @@
     state.reload = function () { go(tab, arg, true); };
     // Each screen is a step in the phone's own Back history, so Back goes to the previous screen and does not leave the app.
     if (!fromHistory) { try { history.pushState({ tab: tab }, ''); } catch (e) { /* no history: fine */ } }
-    VIEWS[tab](arg);
+    twoPass(function () { VIEWS[tab](arg); });
   }
   window.addEventListener && window.addEventListener('popstate', function (ev) {
     if (!state.me) return;
@@ -271,10 +320,15 @@
       h('div', { class: 'card' }, [h('label', { for: 'who', style: 'margin-top:0' }, 'Your name'), sel, h('label', { for: 'pin' }, 'PIN'), pin, h('div', { class: 'btns' }, btn), msg]),
       h('p', { class: 'faint', style: 'text-align:center;margin-top:14px' }, [I('lock', 14), ' Your PIN works only on your own approved phone.'])
     ]);
-    run(api('names')).then(function (list) {
+    var fill = function (list) {
+      var chosen = sel.value;
+      while (sel.options && sel.options.length > 1) sel.removeChild(sel.options[1]);
       list.forEach(function (p) { sel.appendChild(h('option', { value: p.id }, p.name)); });
-      if (state.session.personId) sel.value = state.session.personId;
-    });
+      sel.value = chosen || state.session.personId || '';
+    };
+    var NAMES = DEMO ? 'gjleave.demo.names' : 'gjleave.names';
+    try { var kn = JSON.parse(localStorage.getItem(NAMES)); if (Array.isArray(kn) && kn.length) fill(kn); } catch (e) { /* none kept */ }
+    run(api('names')).then(function (list) { fill(list); try { localStorage.setItem(NAMES, JSON.stringify(list)); } catch (e) { /* fine */ } });
   }
 
   // ---------- today ----------
@@ -300,8 +354,8 @@
         return h('li', {}, [h('div', { class: 'item' }, [h('div', { class: 'grow' }, [h('div', { class: 't' }, n.title), n.body ? h('div', { class: 's' }, n.body) : null, h('div', { class: 'faint' }, whenOf(n.createdAt))])])]);
       }))]));
       show(cards);
-      if (!wasAuto && tracked) prefetchMonth();
-      if (!wasAuto) warmUp();
+      if (!wasAuto) prefetch();
+      if (!wasAuto && !state.cachePass) warmUp();
     }).catch(function (e) {
       if (e.code === 'AUTH') return;
       if (wasAuto) { state.auto = 0; state.loading = false; return; } // the screen stays as it is; the next refresh tries again
@@ -320,13 +374,22 @@
     }, { timeout: 2500 });
   }
   // After Today is on screen and the phone is idle, My month is fetched once so that it opens at once.
-  function prefetchMonth() {
-    var key = todayStr().slice(0, 7) + '|', hit = MONTH_CACHE[key], who = state.me && state.me.id;
-    if (!who || (hit && Date.now() - hit.at < 300000)) return;
+  // After Today is on screen and the phone is idle, the other main screens are fetched once, so that they open at once.
+  var prefetching = {};
+  function prefetch() {
+    if (state.cachePass || !state.me) return;
+    var who = state.me.id, list = state.me.role === 'staff'
+      ? [['myMonth', { month: todayStr().slice(0, 7) }], ['myLeaves', {}], ['myRestrictions', {}]]
+      : [['approvals', {}], ['myMonth', { month: todayStr().slice(0, 7) }], ['myLeaves', {}], ['myRestrictions', {}]];
     var later = window.requestIdleCallback || function (f) { return setTimeout(f, 800); };
     later(function () {
-      post({ action: 'myMonth', args: { month: key.slice(0, 7) }, clientVersion: CLIENT_VERSION, personId: state.session.personId, deviceToken: state.session.deviceToken })
-        .then(function (res) { if (res && res.ok && state.me && state.me.id === who) MONTH_CACHE[key] = { m: res.data, at: Date.now(), who: who }; }, function () {});
+      list.forEach(function (x) {
+        var key = keyOf(x[0], x[1]), hit = kept().v[key];
+        if (prefetching[key] || (hit && Date.now() - hit.at < 120000)) return;
+        prefetching[key] = true;
+        post({ action: x[0], args: x[1], clientVersion: CLIENT_VERSION, personId: state.session.personId, deviceToken: state.session.deviceToken })
+          .then(function (res) { prefetching[key] = false; if (res && res.ok && state.me && state.me.id === who) keep(key, res.data); }, function () { prefetching[key] = false; });
+      });
     }, { timeout: 3000 });
   }
   // The big attendance card: what the person must do now (check in / check out), with the same rules as before.
@@ -618,20 +681,10 @@
     state.reload = function () { VIEWS.month(arg); };
     // Speed: the last copy of this page (kept for 5 minutes on this phone only) is shown at once, and the fresh
     // copy from the server replaces it as soon as it arrives. Nothing is ever decided from the kept copy.
-    var key = month + '|' + (personId || ''), hit = MONTH_CACHE[key];
-    if (hit && (Date.now() - hit.at > 300000 || hit.who !== state.me.id)) hit = null;
-    var gen0 = state.gen;
-    if (hit) { draw(hit.m); state.loading = false; }
-    (hit ? api('myMonth', { month: month, personId: personId }) : run(api('myMonth', { month: month, personId: personId }))).then(function (m) {
-      MONTH_CACHE[key] = { m: m, at: Date.now(), who: state.me.id };
-      if (gen0 !== state.gen) return;
-      if (hit && JSON.stringify(hit.m) === JSON.stringify(m)) return; // nothing changed
-      if (hit && typing()) return; // never redraw under someone writing a dispute
-      draw(m);
-    }).catch(function () {});
+    run(api('myMonth', { month: month, personId: personId })).then(function (m) { draw(m); }).catch(function () {});
     function draw(m) {
       var L = m.leaves, B = m.bank, lad = m.ladder;
-      var open = function (mo) { state.gen += 1; show(skeleton()); state.loading = true; VIEWS.month({ personId: personId, month: mo, back: arg.back }); };
+      var open = function (mo) { state.gen += 1; show(skeleton()); state.loading = true; twoPass(function () { VIEWS.month({ personId: personId, month: mo, back: arg.back }); }); };
       var cards = [arg.back ? button('‹ Back', 'tiny back', arg.back) : null, h('h1', {}, personId ? m.name : 'My month'),
         h('div', { class: 'month-nav' }, [button('‹ ' + MON[+shiftMonth(month, -1).slice(5) - 1], 'tiny', function () { open(shiftMonth(month, -1)); }),
           h('span', { class: 'm' }, MON[+m.month.slice(5) - 1] + ' ' + m.month.slice(0, 4) + (m.locked ? ' · Locked' : '')),
@@ -806,6 +859,19 @@
 
   // ---------- start ----------
   function start() {
+    // Speed: with a kept copy of "me" the app does not wait for it: Today is fetched at the same time (one wait, not two).
+    var me0 = kept().v[keyOf('me', {})];
+    if (me0 && me0.d && me0.d.id === state.session.personId && Date.now() - me0.at < 7 * 86400000) {
+      var meP = api('me');
+      state.me = me0.d; state.offset = me0.d.serverTime - me0.at;
+      loadExtras().then(function () { if (state.me) go('home'); }, function (e) { toast(e.message, true); });
+      meP.then(function (me) {
+        var same = ['id', 'name', 'role', 'group', 'dutyStart', 'dutyEnd', 'deviceShort'].every(function (k) { return state.me && me[k] === state.me[k]; });
+        state.me = me; state.offset = me.serverTime - Date.now(); try { sessionStorage.removeItem('gjleave.reloaded'); } catch (e) { /* fine */ }
+        if (!same && state.tab === 'home' && !state.sub) go('home');
+      }, function () { /* AUTH: the sign-in screen is shown by api(); no connection: the kept copy stays */ });
+      return meP.then(null, function () {});
+    }
     return Promise.all([api('me'), loadExtras()]).then(function (r) { var me = r[0]; state.me = me; state.offset = me.serverTime - Date.now(); try { sessionStorage.removeItem('gjleave.reloaded'); } catch (e) { /* fine */ } go('home'); }, function (e) {
       if (e.code === 'AUTH') return;
       tabsEl.hidden = true;
@@ -813,7 +879,7 @@
     });
   }
   window.GJAvatar = avatar;
-  window.GJApp = { skeleton: skeleton, avatar: avatar, I: I, h: h, show: show, toast: toast, api: api, run: run, button: button, confirmButton: confirmButton, whenOf: whenOf, state: state, VIEWS: VIEWS, go: go, drawTabs: drawTabs,
+  window.GJApp = { twoPass: twoPass, skeleton: skeleton, avatar: avatar, I: I, h: h, show: show, toast: toast, api: api, run: run, button: button, confirmButton: confirmButton, whenOf: whenOf, state: state, VIEWS: VIEWS, go: go, drawTabs: drawTabs,
     niceDate: niceDate, niceDates: niceDates, timeOf: timeOf, todayStr: todayStr, addDays: addDays, statusChip: statusChip, MON: MON, RULE_TEXT: RULE_TEXT, position: position, shiftMonth: shiftMonth };
   try { if (navigator.serviceWorker && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js'); } catch (e) { /* the app works without it */ }
   function boot() {

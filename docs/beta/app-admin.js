@@ -8,7 +8,7 @@
     show(A.skeleton ? A.skeleton() : h('p', { class: 'muted' }, 'Loading…')); state.sub = name; state.loading = true;
     state.reload = function () { open(name, arg, true); };
     if (!fromHistory) { try { history.pushState({ tab: 'more', sub: name, arg: typeof arg === 'string' ? arg : undefined }, ''); } catch (e) { /* fine */ } }
-    V[name](arg);
+    (A.twoPass || function (f) { f(); })(function () { V[name](arg); });
   }
   window.GJOpen = open;
   var fieldNo = 0;

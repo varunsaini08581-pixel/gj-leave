@@ -33,6 +33,7 @@
     later(function () { fill(slot); }, { timeout: 1500 });
   }
   function fill(slot) {
+    if (state.cachePass) { setTimeout(function () { fill(slot); }, 50); return; }
     load().then(function (d) {
       var me = d && d.me; if (!me) { slot.replaceChildren(); return; }
       var card = h('button', { type: 'button', class: 'card prog-mini', onclick: function () { open('me'); } }, [
