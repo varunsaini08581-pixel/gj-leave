@@ -313,7 +313,7 @@ test('M4c "Please update the app": the phone must not reload in a loop when the 
       }
       console.log(JSON.stringify({ reloads, calls })); process.exit(0);
     })();`;
-  const out = require('node:child_process').spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', cwd: '/home/claude/findings' });
+  const out = require('node:child_process').spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', cwd: require('node:os').tmpdir() });
   const got = JSON.parse(out.stdout.trim().split('\n').pop());
   assert.ok(got.reloads <= 1, 'the page reloaded itself ' + got.reloads + ' times in ' + got.calls + ' server calls and would go on (one server call every 2-3 s per phone, until the browser cache gives a new file)');
 });

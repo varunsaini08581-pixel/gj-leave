@@ -137,8 +137,10 @@
     // No connection: the server could not be told, so the phone is NOT shown as signed out (its token would still open the account).
     var done = state.session.deviceToken ? api('signOut') : Promise.resolve();
     keepToken(state.session.personId, state.session.deviceToken);
-    return done.then(function () { saveSession({ personId: state.session.personId }); state.me = null; forgetAll(); },
-      function (e) { if (e && e.code === 'AUTH') { saveSession({ personId: state.session.personId }); state.me = null; return; } toast('Not signed out: no connection. Try again when the phone is online.'); throw e; });
+    // roleHint: only decides which screens are asked for at the same time as "me" at the next sign-in (never shown, never trusted).
+    var hint = state.me && state.me.role ? state.me.role : state.session.roleHint;
+    return done.then(function () { saveSession({ personId: state.session.personId, roleHint: hint }); state.me = null; forgetAll(); },
+      function (e) { if (e && e.code === 'AUTH') { saveSession({ personId: state.session.personId, roleHint: hint }); state.me = null; return; } toast('Not signed out: no connection. Try again when the phone is online.'); throw e; });
   }
   function saveSession(s) { state.session = s; try { localStorage.setItem(DEMO ? 'gjleave.demo' : 'gjleave.session', JSON.stringify(s)); } catch (e) { /* stays in memory */ } }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -173,7 +175,7 @@
   }
   function keyOf(action, args) { return action + '|' + JSON.stringify(args || {}); }
   function keep(key, data) {
-    if (!state.session.personId) return;
+    if (!state.session.personId || !state.session.deviceToken) return;
     kept().v[key] = { d: data, at: Date.now() };
     clearTimeout(keptTimer); keptTimer = setTimeout(function () {
       try { var t = JSON.stringify(KEPT); if (t.length > 1500000) { KEPT.v = {}; t = JSON.stringify(KEPT); } localStorage.setItem(KEPT_KEY, t); } catch (e) { /* only a speed-up */ }
@@ -210,16 +212,28 @@
       .then(function (r) { clearTimeout(timer); return r.json().catch(function () { return { ok: false, code: 'SERVER', message: 'The server did not answer properly. Please try again in a minute.' }; }); },
         function () { clearTimeout(timer); var e = new Error('No connection, or the server took too long. Please try again.'); e.code = 'NET'; throw e; });
   }
+  function bodyOf(action, args) { return { action: action, args: args || {}, clientVersion: CLIENT_VERSION, personId: state.session.personId, deviceToken: state.session.deviceToken }; }
+  // Speed: at sign-in the first screen's reads are sent at the same time as "me" (one server wait, not two).
+  // Such an answer is a fresh server answer (asked for at most 8 s before, by this person, with no action sent since), used once.
+  var PRE = {};
+  function sendEarly(action, args) {
+    var p = post(bodyOf(action, args)); p.then(null, function () { /* the screen asks again */ });
+    PRE[keyOf(action, args)] = { p: p, at: Date.now(), who: state.session.personId, token: state.session.deviceToken };
+  }
   function api(action, args) {
-    var body = { action: action, args: args || {}, clientVersion: CLIENT_VERSION, personId: state.session.personId, deviceToken: state.session.deviceToken };
+    var body = bodyOf(action, args);
     var gen = state.gen, read = READS[action] === 1;
     // Speed: while a screen is first drawn from the copy kept on this phone, a read is answered from that copy.
     if (state.cachePass && state.cachePass === gen) {
       var hit = KEEP[action] && kept().v[keyOf(action, args)];
       return hit && Date.now() - hit.at < KEEP_MS ? Promise.resolve(JSON.parse(JSON.stringify(hit.d))) : NEVER;
     }
-    return post(body).then(function (res) {
-      if (res.ok && KEEP[action]) keep(keyOf(action, args), res.data);
+    var pre = read ? PRE[keyOf(action, args)] : null;
+    if (read) delete PRE[keyOf(action, args)]; else if (!KEEP[action] && action !== 'photo') PRE = {}; // any action may change what a read answers
+    var sent = pre && pre.who === body.personId && pre.token === body.deviceToken && Date.now() - pre.at < 8000 ? pre.p : post(body);
+    return sent.then(function (res) {
+      // Kept only while the same sign-in is still on this phone: an answer that arrives after "Sign out" is not kept.
+      if (res.ok && KEEP[action] && state.session.deviceToken && state.session.deviceToken === body.deviceToken) keep(keyOf(action, args), res.data);
       if (read && gen !== state.gen) return NEVER; // the person is on another screen now
       if (res.ok) return res.data;
       if (res.code === 'AUTH') { state.me = null; viewLogin(); }
@@ -306,7 +320,7 @@
       return run(api('login', { personId: sel.value, pin: pin.value, deviceToken: knownToken(sel.value), deviceLabel: phoneLabel() })).then(function (r) {
         var token = r.deviceToken || knownToken(sel.value);
         keepToken(sel.value, token);
-        saveSession({ personId: sel.value, deviceToken: token });
+        saveSession({ personId: sel.value, deviceToken: token, roleHint: state.session.personId === sel.value ? state.session.roleHint : undefined });
         if (r.ok) return start();
         msg.replaceChildren(h('div', { class: 'warn' }, 'This phone is waiting for the owner’s approval. After he approves it, sign in again.'),
           DEMO ? button('Demo only: approve this phone', 'small', function () { window.GJMock.approveDevices(); toast('Approved (demo). Sign in again.'); }) : null);
@@ -861,7 +875,7 @@
   function start() {
     // Speed: with a kept copy of "me" the app does not wait for it: Today is fetched at the same time (one wait, not two).
     var me0 = kept().v[keyOf('me', {})];
-    if (me0 && me0.d && me0.d.id === state.session.personId && Date.now() - me0.at < 7 * 86400000) {
+    if (me0 && me0.d && me0.d.id === state.session.personId && Date.now() - me0.at < KEEP_MS) {
       var meP = api('me');
       state.me = me0.d; state.offset = me0.d.serverTime - me0.at;
       loadExtras().then(function () { if (state.me) go('home'); }, function (e) { toast(e.message, true); });
@@ -872,6 +886,9 @@
       }, function () { /* AUTH: the sign-in screen is shown by api(); no connection: the kept copy stays */ });
       return meP.then(null, function () {});
     }
+    sendEarly('today'); sendEarly('notifications');
+    var hint = state.session.roleHint || (me0 && me0.d && me0.d.id === state.session.personId ? me0.d.role : '');
+    if (hint && hint !== 'staff') { sendEarly('approvals'); sendEarly('board'); }
     return Promise.all([api('me'), loadExtras()]).then(function (r) { var me = r[0]; state.me = me; state.offset = me.serverTime - Date.now(); try { sessionStorage.removeItem('gjleave.reloaded'); } catch (e) { /* fine */ } go('home'); }, function (e) {
       if (e.code === 'AUTH') return;
       tabsEl.hidden = true;
