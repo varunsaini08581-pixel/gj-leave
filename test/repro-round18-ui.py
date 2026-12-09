@@ -29,8 +29,12 @@ def login(pg, url, who, goto=True):
     if pg.locator('text=Demo only: approve this phone').count():
         pg.click('text=Demo only: approve this phone'); pg.click('button:has-text("Sign in")')
     pg.wait_for_selector('text=Hello,')
+def open_short(pg):
+    # Since the 9 Dec 2026 redesign the late / early form opens from its button on Today.
+    if pg.locator('button.action:has-text("Late or leaving early")').count() and not pg.locator('.card:has-text("Late or leaving early") .seg').count():
+        pg.click('button.action:has-text("Late or leaving early")'); pg.wait_for_timeout(100)
 def tab(pg, name):
-    pg.evaluate("n=>{[].slice.call(document.querySelectorAll('#tabs button')).filter(b=>b.firstChild.textContent===n)[0].click()}", name); pg.wait_for_timeout(400)
+    pg.evaluate("n=>{[].slice.call(document.querySelectorAll('#tabs button')).filter(b=>(b.querySelector('span')||b.firstChild).textContent===n)[0].click()}", name); pg.wait_for_timeout(400)
 def other(pg, who, action, args=None):
     # another person, on another (approved) phone
     return pg.evaluate("""([who,a,b])=>{var r=GJMock.handle({action:'login',args:{personId:who,pin:'1234',deviceToken:window['__t_'+who]||null,deviceLabel:'other phone'},clientVersion:1});
@@ -83,7 +87,7 @@ def u2(p):
         r = other(pg, 'varun', 'decideShort', {'id': i, 'approve': False, 'reason': 'Not this week'})   # Varun, on his own phone
         if not r.get('ok'): raise Exception('set-up: decision refused: %s' % r)
     pg.clock.run_for(31000); pg.wait_for_timeout(500)                                                    # the 30-second refresh
-    look = "()=>{var c=[].slice.call(document.querySelectorAll('#app > *')).filter(e=>{var r=e.getBoundingClientRect();return r.height>0&&r.bottom>0&&r.top<window.innerHeight});return {y:window.scrollY,min:document.getElementById('app').style.minHeight,visible:c.map(e=>e.textContent.slice(0,40)),cards:document.querySelectorAll('#app .card').length}}"
+    look = "()=>{var c=[].slice.call(document.querySelectorAll('#app > *')).filter(e=>{var r=e.getBoundingClientRect();return r.height>0&&r.bottom>0&&r.top<window.innerHeight});return {y:window.scrollY,min:document.getElementById('app').style.minHeight,visible:c.map(e=>e.textContent.slice(0,40)),cards:[].slice.call(document.querySelectorAll('#app .card')).filter(e=>!e.querySelector('.empty')).length}}"
     out['U2_after'] = pg.evaluate(look)
     pg.clock.run_for(15000); pg.wait_for_timeout(300); out['U2_after15s'] = pg.evaluate(look)
     pg.clock.run_for(6000); pg.wait_for_timeout(300); out['U2_after21s'] = pg.evaluate(look)
@@ -97,11 +101,11 @@ def u3(p):
     # the two calls of the automatic refresh take 5 s (a slow moment of the server); everything after the request is quick
     pg.evaluate("()=>{var o=GJMock.handle,slow=true;GJMock.handle=function(b){var r=o(b);var d=(slow&&(b.action==='today'||b.action==='notifications'))?5000:150;if(b.action==='requestShort')slow=false;return new Promise(function(ok){setTimeout(function(){ok(r)},d)})}}")
     pg.clock.run_for(30000); pg.wait_for_timeout(200)                     # automatic refresh starts
-    pg.click('button:has-text("I will leave early")')
+    open_short(pg); pg.click('button:has-text("I will leave early")')
     pg.fill('input[type=time]', '18:00'); pg.dispatch_event('input[type=time]', 'change')
     pg.click('.card:has-text("Late or leaving early") button:has-text("Ask Aakash")')
     for i in range(8): pg.clock.run_for(1000); pg.wait_for_timeout(120)
-    out['U3_card'] = pg.inner_text('.card:has-text("Late or leaving early")')[:300]
+    out['U3_card'] = pg.inner_text('.card:has-text("Your requests")')[:300]   # since the 9 Dec 2026 redesign open requests are listed here
     out['U3_server'] = pg.evaluate("()=>GJMock.data.ShortRequests.map(q=>q.personId+' '+q.kind+' '+q.time+' '+q.status)")
     b.close()
 case('U3', u3)

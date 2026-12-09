@@ -49,7 +49,7 @@
     load(true).then(function (d) {
       var me = d.me;
       if (!me) { A.VIEWS.progressTeam(); return; }
-      var dots = h('div', { class: 'dots' }, me.last14.map(function (k) { return h('span', { class: 'dot ' + k, title: k }); }));
+      var dots = h('div', { class: 'dots' }, me.last14.map(function (k) { return h('span', { class: 'pd ' + k, title: k }); }));
       var earned = me.badges.filter(function (b) { return b.earned; }).length;
       A.show([backBtn(), h('h1', {}, 'My progress'),
         h('div', { class: 'hero prog-hero' }, [h('div', { class: 'item' }, [levelBadge(me.level, 'xl'), h('div', { class: 'grow' }, [h('div', { class: 'label' }, 'Level ' + me.level), h('div', { class: 'state' }, me.levelName)])]),
@@ -59,8 +59,8 @@
           h('div', { class: 'tile' }, [I('trophy', 18), h('div', { class: 'v' }, String(me.bestStreak)), h('div', { class: 'k' }, 'Best streak')]),
           h('div', { class: 'tile' }, [I('award', 18), h('div', { class: 'v' }, earned + '/' + me.badges.length), h('div', { class: 'k' }, 'Badges')])]),
         h('div', { class: 'card' }, [h('h2', {}, [I('calendar', 18), 'Last 14 days']), dots,
-          h('div', { class: 'legend' }, [h('span', {}, [h('i', { class: 'dot good' }), 'On time, full day']), h('span', {}, [h('i', { class: 'dot ok' }), 'Approved late / early']),
-            h('span', {}, [h('i', { class: 'dot bad' }), 'Missed']), h('span', {}, [h('i', { class: 'dot off' }), 'Off / leave'])])]),
+          h('div', { class: 'legend' }, [h('span', {}, [h('i', { class: 'pd good' }), 'On time, full day']), h('span', {}, [h('i', { class: 'pd ok' }), 'Approved late / early']),
+            h('span', {}, [h('i', { class: 'pd bad' }), 'Missed']), h('span', {}, [h('i', { class: 'pd off' }), 'Off / leave'])])]),
         h('div', { class: 'card' }, [h('h2', {}, [I('target', 18), 'This month']),
           h('div', { class: 'facts three' }, [h('div', { class: 'fact' }, [h('b', {}, me.month.good + ' / ' + me.month.workingDays), 'perfect days']), h('div', { class: 'fact' }, [h('b', {}, String(me.month.onTime)), 'on-time days']),
             h('div', { class: 'fact' }, [h('b', {}, String(me.month.perfectWeeks)), 'perfect weeks'])])]),

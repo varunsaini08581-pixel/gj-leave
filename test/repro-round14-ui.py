@@ -29,7 +29,7 @@ def login(pg, url, who, goto=True):
         pg.click('text=Demo only: approve this phone'); pg.click('button:has-text("Sign in")')
     pg.wait_for_selector('text=Hello,')
 def tab(pg, name):
-    pg.evaluate("n=>{[].slice.call(document.querySelectorAll('#tabs button')).filter(b=>b.firstChild.textContent===n)[0].click()}", name); pg.wait_for_timeout(400)
+    pg.evaluate("n=>{[].slice.call(document.querySelectorAll('#tabs button')).filter(b=>(b.querySelector('span')||b.firstChild).textContent===n)[0].click()}", name); pg.wait_for_timeout(400)
 def other(pg, who, action, args=None):
     # another person, on another (approved) phone
     return pg.evaluate("""([who,a,b])=>{var r=GJMock.handle({action:'login',args:{personId:who,pin:'1234',deviceToken:window['__t_'+who]||null,deviceLabel:'other phone'},clientVersion:1});

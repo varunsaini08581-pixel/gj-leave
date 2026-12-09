@@ -9,7 +9,7 @@ window.GJIcons = {"home":"<path d=\"M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8\"
       base = made[name] = document.createElementNS(ns, 'svg');
       base.setAttribute('viewBox', '0 0 24 24'); base.setAttribute('fill', 'none'); base.setAttribute('stroke', 'currentColor'); base.setAttribute('stroke-width', '2');
       base.setAttribute('stroke-linecap', 'round'); base.setAttribute('stroke-linejoin', 'round'); base.setAttribute('aria-hidden', 'true');
-      base.innerHTML = window.GJIcons[name] || '';
+      base.innerHTML = String(window.GJIcons[name] || '').replace(/>\s+</g, '><').trim();
     }
     var svg = base.cloneNode(true);
     svg.setAttribute('width', size || 20); svg.setAttribute('height', size || 20);

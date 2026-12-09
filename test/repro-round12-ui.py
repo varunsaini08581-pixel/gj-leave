@@ -28,8 +28,12 @@ def login(pg, url, who, goto=True):
     if pg.locator('text=Demo only: approve this phone').count():
         pg.click('text=Demo only: approve this phone'); pg.click('button:has-text("Sign in")')
     pg.wait_for_selector('text=Hello,')
+def open_short(pg):
+    # Since the 9 Dec 2026 redesign the late / early form opens from its button on Today.
+    if pg.locator('button.action:has-text("Late or leaving early")').count() and not pg.locator('.card:has-text("Late or leaving early") .seg').count():
+        pg.click('button.action:has-text("Late or leaving early")'); pg.wait_for_timeout(100)
 def tab(pg, name):
-    pg.evaluate("n=>{[].slice.call(document.querySelectorAll('#tabs button')).filter(b=>b.firstChild.textContent===n)[0].click()}", name); pg.wait_for_timeout(400)
+    pg.evaluate("n=>{[].slice.call(document.querySelectorAll('#tabs button')).filter(b=>(b.querySelector('span')||b.firstChild).textContent===n)[0].click()}", name); pg.wait_for_timeout(400)
 def other(pg, who, action, args=None):
     # another person, on another (approved) phone
     return pg.evaluate("""([who,a,b])=>{var r=GJMock.handle({action:'login',args:{personId:who,pin:'1234',deviceToken:window['__t_'+who]||null,deviceLabel:'other phone'},clientVersion:1});
@@ -60,6 +64,7 @@ def ub(p):
     login(pg, url, 'vikas')
     pg.evaluate(SLOW)
     card = '.card:has-text("Late or leaving early")'
+    open_short(pg)
     pg.clock.run_for(30000)                                   # the refresh starts (nothing typed yet); its answer comes 2.5 s later
     pg.fill(card + ' input[type=time]', '11:40')              # typed inside those 2.5 s
     pg.clock.run_for(3000); pg.wait_for_timeout(300)
@@ -97,7 +102,7 @@ def ud(p):
     b, pg, url = page(p)
     login(pg, url, 'vikas')
     card = '.card:has-text("Late or leaving early")'
-    pg.click('button:has-text("I will leave early")')
+    open_short(pg); pg.click('button:has-text("I will leave early")')
     pg.clock.run_for(31000); pg.wait_for_timeout(400)
     out['UD_kind'] = pg.inner_text(card + ' .seg button.on')
     b.close()

@@ -2,16 +2,17 @@
 (function () {
   'use strict';
   var A = window.GJApp, h = A.h, api = A.api, run = A.run, button = A.button, show = A.show, toast = A.toast, V = A.VIEWS, state = A.state;
+  function I(n, s, c) { return window.GJIcon ? window.GJIcon(n, s, c) : null; }
   function open(name, arg, fromHistory) {
     state.tab = 'more'; state.gen += 1; A.drawTabs();
-    show(h('p', { class: 'muted' }, 'Loading…')); state.sub = name; state.loading = true;
+    show(A.skeleton ? A.skeleton() : h('p', { class: 'muted' }, 'Loading…')); state.sub = name; state.loading = true;
     state.reload = function () { open(name, arg, true); };
     if (!fromHistory) { try { history.pushState({ tab: 'more', sub: name, arg: typeof arg === 'string' ? arg : undefined }, ''); } catch (e) { /* fine */ } }
     V[name](arg);
   }
   window.GJOpen = open;
   var fieldNo = 0;
-  function back() { return button('‹ Back', 'small', function () { A.go('more'); }); }
+  function back() { return button('‹ Back', 'tiny back', function () { A.go('more'); }); }
   function field(label, el) { var id = el.id || ('f' + (++fieldNo)); try { el.id = id; } catch (e) { /* fine */ } return h('div', {}, [h('label', { for: id }, label), el]); }
   function dur(m) { return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; }
   function month() { return A.todayStr().slice(0, 7); }
@@ -19,7 +20,7 @@
   function nextMonth(m) { var y = +m.slice(0, 4), n = +m.slice(5) + 1; if (n > 12) { n = 1; y += 1; } return y + '-' + (n < 10 ? '0' + n : n); }
   function monthName(m) { return A.MON[+m.slice(5) - 1] + ' ' + m.slice(0, 4); }
   function monthNav(m, fn) {
-    return h('div', { class: 'btns', style: 'margin:0 0 12px' }, [button('‹ ' + monthName(prevMonth(m)), 'small', function () { fn(prevMonth(m)); }), button(monthName(nextMonth(m)) + ' ›', 'small', function () { fn(nextMonth(m)); })]);
+    return h('div', { class: 'month-nav' }, [button('‹ ' + monthName(prevMonth(m)), 'tiny', function () { fn(prevMonth(m)); }), h('span', { class: 'm' }, monthName(m)), button(monthName(nextMonth(m)) + ' ›', 'tiny', function () { fn(nextMonth(m)); })]);
   }
 
   // A photo is fetched through the API (private Drive folder), never by a public link.
@@ -53,27 +54,43 @@
 
   // ---------- menu on the More tab ----------
   window.GJMenu = function () {
-    var role = state.me.role, items = [['Today at GJ', 'gj'], ['Notifications', 'notes']];
-    if (role !== 'staff') items = items.concat([['Record a violation / incident', 'incident'], ['Enter leave for a staff member', 'enter'], ['Staff leaves: cancel or shorten', 'leaves'], ['Enter a check-in (phone or camera problem)', 'manualin'], ['Send staff home early', 'sendhome'], ['Enter a forgotten check-out', 'manualout'], ['Fix a check-in or check-out (taken by mistake)', 'fixpunch'], ['Calendar', 'calendar'],
-      ['Month report', 'report'], ['Restrictions (blackout dates)', 'restrictions'], ['Set shop location', 'shop']]);
-    if (role === 'owner') items = items.concat([['Violations: remove or put back', 'violations'], ['Sunday duty hours', 'sunday'], ['Disputes', 'disputes'], ['Override a rule (leave)', 'override'], ['People, duty times and pay', 'people'], ['Phones', 'phones'], ['Clash rules', 'rules'], ['Shop-closed days', 'closed'], ['Grace table', 'grace']]);
-    return h('div', { class: 'card' }, [h('h2', {}, 'Menu'), h('ul', { class: 'list' }, items.map(function (it) {
-      return h('li', {}, button(it[0], 'small', function () { open(it[1]); }));
-    }))]);
+    var role = state.me.role;
+    // [label, screen, icon, owner-only]
+    var groups = [['Today', [['Today at GJ', 'gj', 'camera'], ['Notifications', 'notes', 'bell']]]];
+    if (role !== 'staff') groups = groups.concat([
+      ['Attendance', [['Enter a check-in (phone or camera problem)', 'manualin', 'login'], ['Enter a forgotten check-out', 'manualout', 'logout'], ['Fix a check-in or check-out (taken by mistake)', 'fixpunch', 'fix'], ['Send staff home early', 'sendhome', 'home-early'], ['Record a violation / incident', 'incident', 'incident'], ['Violations: remove or put back', 'violations', 'violation', 1], ['Disputes', 'disputes', 'dispute', 1]]],
+      ['Leave', [['Enter leave for a staff member', 'enter', 'enterleave'], ['Staff leaves: cancel or shorten', 'leaves', 'cancelleave'], ['Override a rule (leave)', 'override', 'shield', 1]]],
+      ['Reports & calendar', [['Calendar', 'calendar', 'calendar'], ['Month report', 'report', 'report']]],
+      ['Staff', [['People, duty times and pay', 'people', 'users', 1], ['Phones', 'phones', 'phone', 1]]],
+      ['Rules & settings', [['Restrictions (blackout dates)', 'restrictions', 'restrict'], ['Set shop location', 'shop', 'pin'], ['Sunday duty hours', 'sunday', 'sun', 1], ['Clash rules', 'rules', 'rules', 1], ['Shop-closed days', 'closed', 'closed', 1], ['Grace table', 'grace', 'grace', 1]]]]);
+    return h('div', {}, groups.map(function (g) {
+      var items = g[1].filter(function (it) { return !it[3] || role === 'owner'; });
+      if (!items.length) return null;
+      return h('div', { class: 'menu-group' }, [h('div', { class: 'section-title' }, g[0])].concat(items.map(function (it) {
+        return h('button', { type: 'button', class: 'menu-item', onclick: function () { open(it[1]); } }, [h('span', { class: 'icon-tile' }, I(it[2], 20)),
+          it[0], it[3] ? h('span', { class: 'owner' }, 'Owner') : null, I('right', 18, 'chev')]);
+      })));
+    }));
   };
 
   // ---------- board on the Today tab (Aakash / Varun) ----------
   window.GJBoard = function () {
-    var card = h('div', { class: 'card' }, [h('h2', {}, 'Shop today'), h('p', { class: 'muted' }, 'Loading…')]);
+    var card = h('div', { class: 'card' }, [h('h2', {}, [I('store', 18), 'Shop today']), h('div', { class: 'skel', style: 'height:56px' }), h('div', { class: 'skel', style: 'height:56px;margin-top:8px' })]);
     api('board').then(function (b) {
       var cls = { 'In': 'green', 'On leave': 'blue', 'Roster off': 'blue', 'Checked out': 'blue', 'Out right now': 'amber', 'Not in yet': 'amber', 'Not in yet – late': 'red' };
-      card.replaceChildren(h('h2', {}, 'Shop today'), h('ul', { class: 'list' }, b.people.map(function (p) {
+      var cnt = function (f) { return b.people.filter(f).length; };
+      var sum = h('div', { class: 'board-sum' }, [
+        h('div', { class: 'good' }, [h('b', {}, String(cnt(function (p) { return p.state === 'In'; }))), 'In']),
+        h('div', { class: 'warnv' }, [h('b', {}, String(cnt(function (p) { return p.state === 'Out right now' || p.state === 'Not in yet'; }))), 'Out / not in']),
+        h('div', { class: 'bad' }, [h('b', {}, String(cnt(function (p) { return p.state.indexOf('late') !== -1 || (p.lateMinutes > 10 && p.checkInAt); }))), 'Late']),
+        h('div', {}, [h('b', {}, String(cnt(function (p) { return p.state === 'On leave' || p.state === 'Roster off'; }))), 'Away'])]);
+      card.replaceChildren(h('h2', {}, [I('store', 18), 'Shop today']), sum, h('ul', { class: 'list' }, b.people.map(function (p) {
         var detail = p.checkInAt ? 'In ' + A.timeOf(p.checkInAt) + (p.lateMinutes > 10 ? ' · ' + dur(p.lateMinutes) + ' late' : '') + (p.checkOutAt ? ' · out ' + A.timeOf(p.checkOutAt) : '')
           : p.state.indexOf('late') !== -1 ? dur(p.lateMinutes) + ' past ' + p.dutyStart : 'Duty ' + p.dutyStart;
         if (p.outSince) detail += ' · out since ' + A.timeOf(p.outSince);
         if (p.halfDay) detail += ' · half day from ' + p.halfDay;
         if (p.flag) detail += ' · flag: ' + p.flag.replace(/-/g, ' ');
-        return h('li', {}, [h('div', { class: 'row' }, [h('strong', {}, p.name), h('span', { class: 'chip ' + (cls[p.state] || 'amber') }, p.state)]), h('div', { class: 'muted' }, p.group + ' · ' + detail)]);
+        return h('li', {}, h('div', { class: 'item' }, [window.GJAvatar ? window.GJAvatar(p.name) : null, h('div', { class: 'grow' }, [h('div', { class: 'row' }, [h('strong', {}, p.name), h('span', { class: 'chip ' + (cls[p.state] || 'amber') }, p.state)]), h('div', { class: 'faint' }, p.group + ' · ' + detail)])]));
       })));
     }).catch(function () {});
     return card;
@@ -493,7 +510,7 @@
     run(api('getSettings')).then(function (s) {
       var rows = s.graceTable.map(function (g) {
         var n = h('input', { type: 'number', inputmode: 'numeric', min: 0, max: 31, step: 1, value: g.grace, style: 'max-width:90px' });
-        var per = h('select', { style: 'max-width:130px' }, [h('option', { value: 'month' }, 'per month'), h('option', { value: 'quarter' }, 'per quarter')]); per.value = g.per;
+        var per = h('select', { style: 'max-width:170px' }, [h('option', { value: 'month' }, 'per month'), h('option', { value: 'quarter' }, 'per quarter')]); per.value = g.per;
         return { g: g, n: n, per: per, el: h('li', {}, [h('strong', {}, g.item), h('div', { class: 'row', style: 'margin-top:6px' }, [n, per])]) };
       });
       show([back(), h('h1', {}, 'Grace table'), h('p', { class: 'sub' }, 'How many times each item is only noted before it becomes a violation. 0 = no grace.'),

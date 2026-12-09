@@ -700,7 +700,7 @@
         return h('div', { style: 'margin-top:12px' }, [why, h('div', { class: 'btns' }, [button(label || 'Approve', 'good', function () { return okFn(why.value).then(VIEWS.approve); }),
           noFn ? button('Reject', 'danger', function () { return noFn(why.value).then(VIEWS.approve); }) : null])]);
       }
-      function head(name, kind, chip) { return h('div', { class: 'req-head' }, [avatar(name), h('div', { class: 'grow' }, [h('div', { class: 't' }, name), h('div', { class: 's' }, kind)]), chip]); }
+      function head(name, kind, chip) { return h('div', { class: 'req-head' }, [avatar(name), h('div', { class: 'grow' }, [h('strong', { class: 't' }, name), h('div', { class: 's' }, kind)]), chip]); }
       a.leaves.forEach(function (r) {
         var cx = r.context, facts = cx && cx.month ? h('div', { class: 'facts' }, [
           h('div', { class: 'fact' }, [h('b', {}, cx.month.leaves + ' / ' + cx.month.free), 'leaves this month']), h('div', { class: 'fact' }, [h('b', {}, String(cx.month.emergencies)), 'emergencies']),

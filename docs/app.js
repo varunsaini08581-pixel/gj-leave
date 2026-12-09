@@ -7,6 +7,20 @@
   // If the settings file did not arrive, the app stops: it must never quietly turn into a demo.
   var DEMO = /[?&]demo=1/.test(location.search);
   var BROKEN = !DEMO && !CFG.API_URL;
+  // Speed: only what the sign-in screen needs is loaded first. The camera, the manager screens and the progress
+  // screens (listed on this script's data-extra) load next, in the background, and always before the first screen after sign-in.
+  var EXTRA = ((document.currentScript && document.currentScript.getAttribute('data-extra')) || '').split(/\s+/).filter(Boolean), extraP = null;
+  function loadExtras() {
+    if (extraP) return extraP;
+    extraP = Promise.all(EXTRA.map(function (src) {
+      return new Promise(function (ok, fail) {
+        var s = document.createElement('script'); s.src = src; s.async = false;
+        s.onload = ok; s.onerror = function () { extraP = null; var e = new Error('The app could not load completely. Check the connection and try again.'); e.code = 'NET'; fail(e); };
+        document.body.appendChild(s);
+      });
+    }));
+    return extraP;
+  }
   function once(key) { try { if (sessionStorage.getItem(key)) return false; sessionStorage.setItem(key, '1'); return true; } catch (e) { return false; } }
   var app = document.getElementById('app'), tabsEl = document.getElementById('tabs'), toastEl = document.getElementById('toast');
   var state = { me: null, tab: 'home', sub: '', gen: 0, loading: false, reload: null, session: loadSession(), badge: 0 };
@@ -22,6 +36,15 @@
     [].concat(kids == null ? [] : kids).forEach(function (c) { if (c != null && c !== false) el.appendChild(typeof c === 'object' ? c : document.createTextNode(String(c))); });
     return el;
   }
+  function I(name, size, cls) { return window.GJIcon ? window.GJIcon(name, size, cls) : null; }
+  var AV_COLORS = ['#2563eb', '#7c3aed', '#0891b2', '#16a34a', '#d97706', '#db2777', '#4f46e5', '#0d9488', '#ea580c', '#475569'];
+  function avatar(name, cls) {
+    var n = String(name || '?'), sum = 0; for (var i = 0; i < n.length; i++) sum += n.charCodeAt(i);
+    return h('span', { class: 'avatar' + (cls ? ' ' + cls : ''), style: 'background:' + AV_COLORS[sum % AV_COLORS.length], 'aria-hidden': 'true' }, n.trim().charAt(0).toUpperCase());
+  }
+  /** An icon in front of a button's text (skipped where the page cannot do it). */
+  function withIcon(btn, name, size) { var ic = I(name, size); if (ic && btn && typeof btn.insertBefore === 'function') btn.insertBefore(ic, btn.firstChild); return btn; }
+  function skeleton(hero) { return h('div', { class: 'loading-page', 'aria-label': 'Loading' }, [h('div', { class: 'skel', style: 'height:34px;width:60%;margin-bottom:16px' }), h('div', { class: 'skel' + (hero ? ' hero-s' : '') }), h('div', { class: 'skel' }), h('div', { class: 'skel' })]); }
   var labelNo = 0;
   function tieLabels() {
     if (!app.querySelectorAll) return;
@@ -65,7 +88,7 @@
   /** A screen that could not load: say so, and offer to try again (never an endless "Loading"). */
   function showLoadError(message) {
     var again = state.reload;
-    show([h('h1', {}, 'Could not load'), h('div', { class: 'card' }, [h('p', {}, message || 'Check the connection and try again.'),
+    show([h('div', { class: 'card' }, [h('div', { class: 'empty' }, [I('refresh', 30), h('b', {}, 'Could not load'), h('div', {}, message || 'Check the connection and try again.')]),
       h('div', { class: 'btns' }, [button('Try again', 'primary', function () { if (again) again(); }), state.tab === 'more' && state.sub ? button('‹ Back', '', function () { go('more'); }) : null])])]);
   }
   /** A button that asks once more before something that cannot be taken back. */
@@ -130,6 +153,9 @@
 
   // ---------- API ----------
   // Answers of these calls only fill a screen. If the person has moved to another screen meanwhile, the answer is dropped.
+  var MONTH_CACHE = {};
+  // Writing anything makes every kept copy of a month page old.
+  function forgetKept() { MONTH_CACHE = {}; }
   var READS = { today: 1, notifications: 1, approvals: 1, myMonth: 1, myLeaves: 1, myRestrictions: 1, board: 1, todayAtGJ: 1, calendar: 1, monthReport: 1, getSettings: 1,
     restrictions: 1, incidentItems: 1, disputes: 1, devices: 1, pending: 1, staffLeaves: 1 };
   var NEVER = { then: function () { return NEVER; }, catch: function () { return NEVER; } };
@@ -144,6 +170,7 @@
   function api(action, args) {
     var body = { action: action, args: args || {}, clientVersion: CLIENT_VERSION, personId: state.session.personId, deviceToken: state.session.deviceToken };
     var gen = state.gen, read = READS[action] === 1;
+    if (!read && action !== 'progress') forgetKept();
     return post(body).then(function (res) {
       if (read && gen !== state.gen) return NEVER; // the person is on another screen now
       if (res.ok) return res.data;
@@ -177,11 +204,11 @@
   // ---------- tabs ----------
   function drawTabs() {
     if (!state.me) { tabsEl.hidden = true; return; }
-    var items = [['home', 'Today'], ['apply', 'Apply'], ['month', 'My month']];
-    if (state.me.role !== 'staff') items.push(['approve', 'Approvals']);
-    items.push(['more', 'More']);
+    var items = [['home', 'Today', 'home'], ['apply', 'Apply', 'apply'], ['month', 'My month', 'month']];
+    if (state.me.role !== 'staff') items.push(['approve', 'Approvals', 'approve']);
+    items.push(['more', 'More', 'more']);
     tabsEl.replaceChildren.apply(tabsEl, items.map(function (it) {
-      var b = h('button', { class: state.tab === it[0] ? 'on' : '', type: 'button', 'aria-current': state.tab === it[0] ? 'page' : false, onclick: function () { go(it[0]); } }, it[1]);
+      var b = h('button', { class: state.tab === it[0] ? 'on' : '', type: 'button', 'aria-current': state.tab === it[0] ? 'page' : false, onclick: function () { go(it[0]); } }, [I(it[2], 22), h('span', {}, it[1])]);
       if (it[0] === 'approve' && state.badge) b.appendChild(h('span', { class: 'dot' }, state.badge));
       return b;
     }));
@@ -190,7 +217,7 @@
   var VIEWS = {};
   function go(tab, arg, fromHistory) {
     state.tab = tab; state.sub = ''; state.gen += 1; drawTabs();
-    show(h('p', { class: 'muted' }, 'Loading…')); state.loading = true;
+    show(skeleton(tab === 'home')); state.loading = true;
     state.reload = function () { go(tab, arg, true); };
     // Each screen is a step in the phone's own Back history, so Back goes to the previous screen and does not leave the app.
     if (!fromHistory) { try { history.pushState({ tab: tab }, ''); } catch (e) { /* no history: fine */ } }
@@ -224,7 +251,7 @@
   // ---------- login ----------
   function viewLogin(note) {
     tabsEl.hidden = true;
-    var sel = h('select', { id: 'who' }), pin = h('input', { id: 'pin', type: 'password', inputmode: 'numeric', autocomplete: 'off', maxlength: 6, placeholder: '4 to 6 digits' });
+    var sel = h('select', { id: 'who' }, h('option', { value: '' }, 'Choose your name')), pin = h('input', { id: 'pin', type: 'password', inputmode: 'numeric', autocomplete: 'off', maxlength: 6, placeholder: '4 to 6 digits' });
     var msg = h('div', {});
     var btn = button('Sign in', 'primary', function () {
       return run(api('login', { personId: sel.value, pin: pin.value, deviceToken: knownToken(sel.value), deviceLabel: phoneLabel() })).then(function (r) {
@@ -238,10 +265,11 @@
     });
     pin.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') btn.click(); });
     show([
-      h('div', { class: 'brand' }, [h('h1', {}, 'GJ Leave & Attendance'), h('p', { class: 'sub' }, 'Genuine Junction')]),
+      h('div', { class: 'brand' }, [h('div', { class: 'logo' }, I('calendar', 26)), h('h1', {}, 'GJ Leave & Attendance'), h('p', { class: 'sub' }, 'Genuine Junction · sign in to continue')]),
       DEMO ? h('div', { class: 'demo' }, 'Demo mode: sample data on this phone only. Nothing is saved. Every PIN is 1234.') : null,
       note ? h('div', { class: 'warn' }, note) : null,
-      h('div', { class: 'card' }, [h('label', { for: 'who' }, 'Your name'), sel, h('label', { for: 'pin' }, 'PIN'), pin, h('div', { class: 'btns' }, btn), msg])
+      h('div', { class: 'card' }, [h('label', { for: 'who', style: 'margin-top:0' }, 'Your name'), sel, h('label', { for: 'pin' }, 'PIN'), pin, h('div', { class: 'btns' }, btn), msg]),
+      h('p', { class: 'faint', style: 'text-align:center;margin-top:14px' }, [I('lock', 14), ' Your PIN works only on your own approved phone.'])
     ]);
     run(api('names')).then(function (list) {
       list.forEach(function (p) { sel.appendChild(h('option', { value: p.id }, p.name)); });
@@ -258,83 +286,179 @@
       state.auto = wasAuto ? state.gen + 1 : 0;
       var t = r[0], notes = r[1].slice(-5).reverse(), ap = r[2];
       if (ap) { state.badge = ap.leaves.length + ap.outings.length + ap.devices.length + ap.absences.length + ap.shorts.length + (ap.dress || []).length; drawTabs(); }
-      var cards = [h('h1', {}, 'Hello, ' + state.me.name), h('p', { class: 'sub' }, niceDate(t.date) + ' · Duty ' + state.me.dutyStart + '–' + state.me.dutyEnd)];
+      var cards = [h('div', { class: 'hello' }, [h('div', {}, [h('h1', {}, 'Hello, ' + state.me.name), h('p', { class: 'sub' }, niceDate(t.date) + ' · Duty ' + state.me.dutyStart + '–' + state.me.dutyEnd)]), avatar(state.me.name, 'lg')])];
       var tracked = state.me.role === 'staff';
       if (!tracked && window.GJBoard) cards.push(window.GJBoard());
-      if (tracked && t.hints && t.hints.length) cards.push(h('div', { class: 'card' }, [h('h2', {}, 'This month'), h('ul', { class: 'list' }, t.hints.map(function (x) { return h('li', {}, x); }))]));
       if (tracked) {
-        var c = h('div', { class: 'card' }, h('h2', {}, 'Attendance'));
-        if (!t.checkIn) {
-          c.appendChild(h('p', {}, 'You have not checked in yet. Check in with a selfie inside the shop: your face clearly visible, the shop behind you.'));
-          // A kept photo belongs to one person and one day: never offered to anybody else, or on another day.
-          if (state.shot && !(state.shotFor && state.shotFor.id === state.me.id && state.shotFor.date === t.date)) { state.shot = null; state.shotFor = null; }
-          if (state.shot) c.appendChild(h('div', { class: 'warn' }, ['Your photo is saved on this phone but was not sent. ', button('Send again', 'primary', function () {
-            var shot = state.shot;
-            return run(api('checkIn', shot), 'Checked in.').then(function () { state.shot = null; VIEWS.home(); });
-          })]));
-          c.appendChild(button('Check in', 'primary', function () {
-            var sunday = new Date(Date.parse(t.date + 'T00:00:00Z')).getUTCDay() === 0;
-            var sendShot = function (shot) {
-              return run(api('checkIn', shot), 'Checked in.').then(function (res) {
-                state.shot = null;
-                if (res.flag) toast('Checked in. Flag: ' + res.flag.replace(/-/g, ' '), true);
-                VIEWS.home();
-              }, function (e) {
-                // The photo is kept: it can be sent again without taking it once more.
-                if (e.code === 'NET' || e.code === 'SERVER' || e.code === 'ERROR') { state.shot = shot; state.shotFor = { id: state.me.id, date: t.date }; VIEWS.home(); }
-                throw e;
-              });
-            };
-            state.camera = true;
-            return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: state.me.shopPoint,
-              demo: DEMO, dressCheck: false }) /* owner 30 Nov 2026: automatic dress check off */.then(function (shot) { state.camera = false; return sendShot(shot); }, function (e) { state.camera = false; toast(e.message, true); throw e; });
-          }));
-        } else {
-          c.appendChild(h('div', { class: 'row' }, [h('span', {}, 'Checked in'), h('span', { class: 'big' }, timeOf(t.checkIn.at))]));
-          if (t.checkOut) c.appendChild(h('div', { class: 'row' }, [h('span', {}, 'Checked out'), h('span', { class: 'big' }, timeOf(t.checkOut.at))]));
-          else if (!t.outing || t.outing.status === 'Back') {
-            var nowMin = (function () { var d = ist(Date.now() + (state.offset || 0)); return d.getUTCHours() * 60 + d.getUTCMinutes(); })();
-            var endMin = +state.me.dutyEnd.slice(0, 2) * 60 + +state.me.dutyEnd.slice(3), earlyBy = endMin - nowMin;
-            // Owner, 25 Nov 2026: the check-out needs a photo too, taken in the shop like the check-in photo.
-            var sendOut = function (shot) {
-              return run(api('checkOut', shot), 'Checked out.').then(function (res) {
-                state.outShot = null;
-                if (res && res.flag) toast('Checked out. Flag: ' + res.flag.replace(/-/g, ' '), true);
-                VIEWS.home();
-              }, function (e) {
-                if (e.code === 'NET' || e.code === 'SERVER' || e.code === 'ERROR') { state.outShot = shot; state.outShotFor = { id: state.me.id, date: t.date }; VIEWS.home(); }
-                throw e;
-              });
-            };
-            var doOut = function () {
-              state.camera = true;
-              return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: state.me.shopPoint,
-                demo: DEMO, dressCheck: false, label: 'Check-out' }).then(function (shot) { state.camera = false; return sendOut(shot); }, function (e) { state.camera = false; toast(e.message, true); throw e; });
-            };
-            if (state.outShot && !(state.outShotFor && state.outShotFor.id === state.me.id && state.outShotFor.date === t.date)) { state.outShot = null; state.outShotFor = null; }
-            if (state.outShot) c.appendChild(h('div', { class: 'warn' }, ['Your check-out photo is saved on this phone but was not sent. ', button('Send again', 'primary', function () { return sendOut(state.outShot); })]));
-            c.appendChild(h('p', { class: 'muted' }, 'Check out with a selfie inside the shop, like the check-in.'));
-            // Before duty end this ends the day and the missing time is counted: ask once more.
-            c.appendChild(h('div', { class: 'btns' }, earlyBy > 0
-              ? confirmButton('Check out', '', 'Duty ends at ' + state.me.dutyEnd + '. Tap again to check out ' + (earlyBy >= 60 ? Math.floor(earlyBy / 60) + ' h ' + (earlyBy % 60) + ' min' : earlyBy + ' min') + ' early', doOut)
-              : button('Check out', '', doOut)));
-            if (earlyBy > 0) c.appendChild(h('p', { class: 'muted' }, 'Check out only when you leave for the day. A wrong check-out can be taken back only by Aakash.'));
-          }
-        }
-        cards.push(c);
-        if (t.checkIn && !t.checkOut) cards.push(outingCard(t));
-        cards.push(shortCard(t));
+        cards.push(heroCard(t));
+        var tiles = hintTiles(t.hints || []);
+        if (tiles) cards.push(tiles);
+        cards.push(requestsArea(t));
+        var prog = progressSlot(); if (prog) cards.push(prog);
       }
-      if (notes.length) cards.push(h('div', { class: 'card' }, [h('h2', {}, 'Recent'), h('ul', { class: 'list' }, notes.map(function (n) {
-        return h('li', {}, [h('strong', {}, n.title), n.body ? h('div', { class: 'muted' }, n.body) : null, h('div', { class: 'muted' }, whenOf(n.createdAt))]);
+      if (notes.length) cards.push(h('div', { class: 'card' }, [h('h2', {}, [I('bell', 18), 'Recent']), h('ul', { class: 'list' }, notes.map(function (n) {
+        return h('li', {}, [h('div', { class: 'item' }, [h('div', { class: 'grow' }, [h('div', { class: 't' }, n.title), n.body ? h('div', { class: 's' }, n.body) : null, h('div', { class: 'faint' }, whenOf(n.createdAt))])])]);
       }))]));
       show(cards);
+      if (!wasAuto && tracked) prefetchMonth();
+      if (!wasAuto) warmUp();
     }).catch(function (e) {
       if (e.code === 'AUTH') return;
       if (wasAuto) { state.auto = 0; state.loading = false; return; } // the screen stays as it is; the next refresh tries again
       showLoadError(e.message);
     });
   };
+  // The first date / time box of a session is slow to build (the phone loads its date picker). Done once while idle,
+  // so that Apply and the forms open quickly.
+  var warmed = false;
+  function warmUp() {
+    if (warmed) return; warmed = true;
+    var later = window.requestIdleCallback || function (f) { return setTimeout(f, 600); };
+    later(function () {
+      var box = h('div', { style: 'position:absolute;left:-9999px;top:0;width:300px', 'aria-hidden': 'true' }, [h('input', { type: 'date', value: todayStr(), tabindex: -1 }), h('input', { type: 'time', tabindex: -1 })]);
+      try { document.body.appendChild(box); void box.offsetHeight; document.body.removeChild(box); } catch (e) { /* only a speed-up */ }
+    }, { timeout: 2500 });
+  }
+  // After Today is on screen and the phone is idle, My month is fetched once so that it opens at once.
+  function prefetchMonth() {
+    var key = todayStr().slice(0, 7) + '|', hit = MONTH_CACHE[key], who = state.me && state.me.id;
+    if (!who || (hit && Date.now() - hit.at < 300000)) return;
+    var later = window.requestIdleCallback || function (f) { return setTimeout(f, 800); };
+    later(function () {
+      post({ action: 'myMonth', args: { month: key.slice(0, 7) }, clientVersion: CLIENT_VERSION, personId: state.session.personId, deviceToken: state.session.deviceToken })
+        .then(function (res) { if (res && res.ok && state.me && state.me.id === who) MONTH_CACHE[key] = { m: res.data, at: Date.now(), who: who }; }, function () {});
+    }, { timeout: 3000 });
+  }
+  // The big attendance card: what the person must do now (check in / check out), with the same rules as before.
+  function heroCard(t) {
+    var c = h('div', { class: 'hero' });
+    if (!t.checkIn) {
+      c.appendChild(h('div', { class: 'label' }, [I('clock', 15), 'Attendance']));
+      c.appendChild(h('div', { class: 'state' }, 'Not checked in yet'));
+      c.appendChild(h('div', { class: 'meta' }, 'Check in with a selfie inside the shop: your face clearly visible, the shop behind you.'));
+      // A kept photo belongs to one person and one day: never offered to anybody else, or on another day.
+      if (state.shot && !(state.shotFor && state.shotFor.id === state.me.id && state.shotFor.date === t.date)) { state.shot = null; state.shotFor = null; }
+      if (state.shot) c.appendChild(h('div', { class: 'warn' }, ['Your photo is saved on this phone but was not sent. ', button('Send again', 'primary', function () {
+        var shot = state.shot;
+        return run(api('checkIn', shot), 'Checked in.').then(function () { state.shot = null; VIEWS.home(); });
+      })]));
+      var inBtn = button('Check in', 'light xl', function () {
+        var sendShot = function (shot) {
+          return run(api('checkIn', shot), 'Checked in.').then(function (res) {
+            state.shot = null;
+            if (res.flag) toast('Checked in. Flag: ' + res.flag.replace(/-/g, ' '), true);
+            VIEWS.home();
+          }, function (e) {
+            // The photo is kept: it can be sent again without taking it once more.
+            if (e.code === 'NET' || e.code === 'SERVER' || e.code === 'ERROR') { state.shot = shot; state.shotFor = { id: state.me.id, date: t.date }; VIEWS.home(); }
+            throw e;
+          });
+        };
+        state.camera = true;
+        return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: state.me.shopPoint,
+          demo: DEMO, dressCheck: false }) /* owner 30 Nov 2026: automatic dress check off */.then(function (shot) { state.camera = false; return sendShot(shot); }, function (e) { state.camera = false; toast(e.message, true); throw e; });
+      });
+      withIcon(inBtn, 'camera', 22);
+      c.appendChild(inBtn);
+      return c;
+    }
+    c.appendChild(h('div', { class: 'split' }, [
+      h('div', {}, [h('div', { class: 'label' }, [I('login', 15), 'Checked in']), h('div', { class: 'time' }, timeOf(t.checkIn.at))]),
+      t.checkOut ? h('div', {}, [h('div', { class: 'label' }, [I('logout', 15), 'Checked out']), h('div', { class: 'time' }, timeOf(t.checkOut.at))]) : null]));
+    if (t.checkOut) { c.appendChild(h('div', { class: 'meta' }, 'Your day is complete. See you tomorrow.')); return c; }
+    if (t.outing && t.outing.status !== 'Back') { c.appendChild(h('div', { class: 'meta' }, 'You are on a going-out request. Check out after it is closed.')); return c; }
+    var nowMin = (function () { var d = ist(Date.now() + (state.offset || 0)); return d.getUTCHours() * 60 + d.getUTCMinutes(); })();
+    var endMin = +state.me.dutyEnd.slice(0, 2) * 60 + +state.me.dutyEnd.slice(3), earlyBy = endMin - nowMin;
+    // Owner, 25 Nov 2026: the check-out needs a photo too, taken in the shop like the check-in photo.
+    var sendOut = function (shot) {
+      return run(api('checkOut', shot), 'Checked out.').then(function (res) {
+        state.outShot = null;
+        if (res && res.flag) toast('Checked out. Flag: ' + res.flag.replace(/-/g, ' '), true);
+        VIEWS.home();
+      }, function (e) {
+        if (e.code === 'NET' || e.code === 'SERVER' || e.code === 'ERROR') { state.outShot = shot; state.outShotFor = { id: state.me.id, date: t.date }; VIEWS.home(); }
+        throw e;
+      });
+    };
+    var doOut = function () {
+      state.camera = true;
+      return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: state.me.shopPoint,
+        demo: DEMO, dressCheck: false, label: 'Check-out' }).then(function (shot) { state.camera = false; return sendOut(shot); }, function (e) { state.camera = false; toast(e.message, true); throw e; });
+    };
+    if (state.outShot && !(state.outShotFor && state.outShotFor.id === state.me.id && state.outShotFor.date === t.date)) { state.outShot = null; state.outShotFor = null; }
+    if (state.outShot) c.appendChild(h('div', { class: 'warn' }, ['Your check-out photo is saved on this phone but was not sent. ', button('Send again', 'primary', function () { return sendOut(state.outShot); })]));
+    c.appendChild(h('div', { class: 'meta' }, earlyBy > 0 ? 'Duty ends at ' + state.me.dutyEnd + '. Check out with a selfie inside the shop when you leave.' : 'Check out with a selfie inside the shop, like the check-in.'));
+    // Before duty end this ends the day and the missing time is counted: ask once more.
+    var outBtn = earlyBy > 0
+      ? confirmButton('Check out', 'outline xl', 'Duty ends at ' + state.me.dutyEnd + '. Tap again to check out ' + (earlyBy >= 60 ? Math.floor(earlyBy / 60) + ' h ' + (earlyBy % 60) + ' min' : earlyBy + ' min') + ' early', doOut)
+      : button('Check out', 'light xl', doOut);
+    c.appendChild(outBtn);
+    if (earlyBy > 0) c.appendChild(h('div', { class: 'note' }, 'Check out only when you leave for the day. A wrong check-out can be taken back only by Aakash.'));
+    return c;
+  }
+  // The three numbers of the month at a glance, read from the same lines the server sends ("hints").
+  function hintTiles(hints) {
+    var bank = null, passes = null, viol = null, other = [];
+    hints.forEach(function (x) {
+      var m;
+      if ((m = /^2-hour bank: (-?\d+) min left/.exec(x))) bank = +m[1];
+      else if ((m = /^Not-informed passes: (\d+) of (\d+) left/.exec(x))) passes = +m[1];
+      else if (/^No violation this month/.test(x)) viol = 0;
+      else if ((m = /^(\d+) violations?\b/.exec(x))) { viol = +m[1]; other.push(x); }
+      else other.push(x);
+    });
+    if (bank === null && passes === null && viol === null) return hints.length ? h('div', { class: 'card' }, [h('h2', {}, 'This month'), h('ul', { class: 'list' }, hints.map(function (x) { return h('li', {}, x); }))]) : null;
+    var tile = function (icon, v, k, cls) { return h('div', { class: 'tile ' + (cls || '') }, [I(icon, 18), h('div', { class: 'v' }, v), h('div', { class: 'k' }, k)]); };
+    var wrap = h('div', {}, h('div', { class: 'tiles' }, [
+      tile('wallet', bank === null ? '–' : bank + 'm', 'Bank left', bank !== null && bank <= 30 ? 'warnv' : ''),
+      tile('clock', passes === null ? '0' : String(passes), 'Passes left', passes === null || passes === 0 ? 'bad' : passes === 1 ? 'warnv' : ''),
+      tile('shield', viol === null ? '–' : String(viol), viol === 1 ? 'Violation' : 'Violations', viol ? 'bad' : 'good')]));
+    other.forEach(function (x) { wrap.appendChild(h('div', { class: 'warn', style: 'margin:-4px 0 12px' }, x)); });
+    return wrap;
+  }
+  // Late / early and going out: two buttons; the form opens only when the person needs it. Open requests stay in sight.
+  function requestsArea(t) {
+    var box = h('div', {}), panel = h('div', {});
+    var canOut = t.checkIn && !t.checkOut;
+    var openKind = state.openPanel || '';
+    var pend = [];
+    if (t.outing && canOut) pend.push(outingCard(t));
+    t.shorts.forEach(function (q) {
+      var cls = q.status === 'Approved' ? 'green' : q.status === 'Rejected' ? 'red' : 'amber';
+      pend.push(h('div', { class: 'pending-row' }, [h('span', { class: 'icon-tile ' + (q.kind === 'late' ? 'amber' : 'violet') }, I(q.kind === 'late' ? 'late' : 'sunset', 20)),
+        h('div', { class: 'grow' }, [h('div', {}, h('strong', {}, (q.date && q.date !== t.date ? niceDate(q.date) + ': ' : '') + (q.kind === 'late' ? 'Arriving at ' : 'Leaving at ') + q.time)),
+          h('span', { class: 'chip ' + cls }, q.status === 'Pending' ? 'Pending with Aakash' : q.status), q.decisionReason ? h('div', { class: 'faint' }, q.decisionReason) : null]),
+        q.status !== 'Rejected' ? confirmButton('Cancel', 'tiny', 'Tap again to cancel', function () { return run(api('cancelShort', { id: q.id }), 'Cancelled.').then(VIEWS.home); }) : null]));
+    });
+    if (pend.length) box.appendChild(h('div', { class: 'card' }, [h('h2', {}, [I('list', 18), 'Your requests'])].concat(pend)));
+    var actions = [];
+    function toggle(kind) { state.openPanel = state.openPanel === kind ? '' : kind; draw(); if (state.openPanel) setTimeout(function () { panel.scrollIntoView && panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 30); }
+    function draw() {
+      actions.forEach(function (a) { a.el.className = 'action' + (state.openPanel === a.kind ? ' open' : ''); });
+      panel.replaceChildren();
+      if (state.openPanel === 'short') panel.appendChild(shortCard(t));
+      if (state.openPanel === 'out' && canOut && !t.outing) panel.appendChild(outingCard(t));
+    }
+    var shortBtn = h('button', { type: 'button', class: 'action', onclick: function () { toggle('short'); } }, [h('span', { class: 'icon-tile amber' }, I('late', 20)), h('span', {}, 'Late or leaving early'), h('span', { class: 's' }, 'Ask before, so it counts as informed')]);
+    actions.push({ kind: 'short', el: shortBtn });
+    var acts = [shortBtn];
+    if (canOut && !t.outing) {
+      var outBtn = h('button', { type: 'button', class: 'action', onclick: function () { toggle('out'); } }, [h('span', { class: 'icon-tile violet' }, I('out', 20)), h('span', {}, 'Going out'), h('span', { class: 's' }, 'Ask Aakash before you leave')]);
+      actions.push({ kind: 'out', el: outBtn }); acts.push(outBtn);
+    }
+    state.openPanel = openKind;
+    box.appendChild(h('div', { class: 'actions', style: acts.length === 1 ? 'grid-template-columns:1fr' : '' }, acts));
+    box.appendChild(panel);
+    draw();
+    return box;
+  }
+  // Personal progress (XP, level, streak): filled in after the screen is shown, never holds the screen up.
+  function progressSlot() {
+    if (!window.GJProgress) return null;
+    var slot = h('div', {});
+    window.GJProgress.mini(slot);
+    return slot;
+  }
   function position() {
     return new Promise(function (resolve) {
       if (!navigator.geolocation) return resolve({});
@@ -343,26 +467,36 @@
     });
   }
   function outingCard(t) {
-    var c = h('div', { class: 'card' }, h('h2', {}, 'Going out'));
     var o = t.outing;
     if (!o) {
+      var c = h('div', { class: 'card' }, h('h2', {}, [I('out', 18), 'Going out']));
       var reason = h('input', { placeholder: 'Reason', maxlength: 80 }), mins = h('input', { type: 'number', inputmode: 'numeric', min: 1, max: 120, placeholder: 'Expected minutes' });
       c.appendChild(h('p', { class: 'muted' }, 'The first outing of the day of up to 15 min is free (once a day). Any other outing, and any outing over 15 min, comes whole from your 2-hour bank.'));
       var eff = h('div', {});
       mins.addEventListener('input', function () { effectInto(eff, { kind: 'out', minutes: +mins.value }); });
-      c.appendChild(reason); c.appendChild(h('div', { style: 'height:8px' })); c.appendChild(mins); c.appendChild(eff);
-      c.appendChild(h('div', { class: 'btns' }, button('Ask Aakash', '', function () { return run(api('goingOut', { reason: reason.value, expectedMinutes: +mins.value }), 'Sent to Aakash.').then(VIEWS.home); })));
-    } else if (o.status === 'Pending') {
-      c.appendChild(h('p', {}, [h('span', { class: 'chip amber' }, 'Pending with Aakash'), ' ' + o.reason]));
-      c.appendChild(h('p', { class: 'muted' }, 'Wait for the approval before you leave.'));
-    } else if (o.status === 'Approved') {
-      c.appendChild(h('p', {}, 'Out since ' + timeOf(o.approvedAt) + ' – still open'));
-      c.appendChild(button('I’m back', 'primary', function () { return run(api('imBack', { id: o.id })).then(function (r) { toast('Back. ' + r.minutes + ' min.'); VIEWS.home(); }); }));
-    } else {
-      c.appendChild(h('p', {}, 'Out ' + timeOf(o.approvedAt) + '–' + timeOf(o.backAt) + ' = ' + o.minutes + ' min. Waiting for Aakash to confirm.'));
-      c.appendChild(button('Remind Aakash', 'small', function () { return run(api('remindBack', { id: o.id }), 'Reminder sent.'); }));
+      c.appendChild(h('label', {}, 'Reason')); c.appendChild(reason); c.appendChild(h('label', {}, 'Minutes you need')); c.appendChild(mins); c.appendChild(eff);
+      var ask = button('Ask Aakash', 'primary', function () { return run(api('goingOut', { reason: reason.value, expectedMinutes: +mins.value }), 'Sent to Aakash.').then(function () { state.openPanel = ''; VIEWS.home(); }); });
+      withIcon(ask, 'home-early', 18);
+      c.appendChild(h('div', { class: 'btns' }, ask));
+      return c;
     }
-    return c;
+    var row = h('div', { class: 'pending-row' }), body = h('div', { class: 'grow' });
+    row.appendChild(h('span', { class: 'icon-tile violet' }, I('out', 20))); row.appendChild(body);
+    if (o.status === 'Pending') {
+      body.appendChild(h('div', {}, [h('strong', {}, 'Going out'), ' · ' + o.reason]));
+      body.appendChild(h('span', { class: 'chip amber' }, 'Pending with Aakash'));
+      body.appendChild(h('div', { class: 'faint' }, 'Wait for the approval before you leave.'));
+    } else if (o.status === 'Approved') {
+      body.appendChild(h('div', {}, h('strong', {}, 'Out since ' + timeOf(o.approvedAt) + ' – still open')));
+      body.appendChild(h('span', { class: 'chip blue' }, 'Approved'));
+      var back = button('I’m back', 'primary', function () { return run(api('imBack', { id: o.id })).then(function (r) { toast('Back. ' + r.minutes + ' min.'); VIEWS.home(); }); });
+      return h('div', {}, [row, back]);
+    } else {
+      body.appendChild(h('div', {}, h('strong', {}, 'Out ' + timeOf(o.approvedAt) + '–' + timeOf(o.backAt) + ' = ' + o.minutes + ' min')));
+      body.appendChild(h('div', { class: 'faint' }, 'Waiting for Aakash to confirm.'));
+      row.appendChild(button('Remind Aakash', 'tiny', function () { return run(api('remindBack', { id: o.id }), 'Reminder sent.'); }));
+    }
+    return row;
   }
   var effectTimer;
   function effectInto(box, args) {
@@ -372,12 +506,7 @@
     }, 350);
   }
   function shortCard(t) {
-    var c = h('div', { class: 'card' }, h('h2', {}, 'Late or leaving early'));
-    t.shorts.forEach(function (q) {
-      var cls = q.status === 'Approved' ? 'green' : q.status === 'Rejected' ? 'red' : 'amber';
-      c.appendChild(h('p', {}, [h('span', { class: 'chip ' + cls }, q.status === 'Pending' ? 'Pending with Aakash' : q.status), ' ' + (q.date && q.date !== t.date ? niceDate(q.date) + ': ' : '') + (q.kind === 'late' ? 'Arriving at ' : 'Leaving at ') + q.time + (q.decisionReason ? ' \u2014 ' + q.decisionReason : ''),
-        q.status !== 'Rejected' ? confirmButton('Cancel', 'small', 'Tap again to cancel this request', function () { return run(api('cancelShort', { id: q.id }), 'Cancelled.').then(VIEWS.home); }) : null]));
-    });
+    var c = h('div', { class: 'card' }, h('h2', {}, [I('late', 18), 'Late or leaving early']));
     var kind = 'late', seg = h('div', { class: 'seg' });
     var date = h('input', { type: 'date', value: t.date, min: t.date }), time = h('input', { type: 'time' });
     function drawSeg() {
@@ -387,14 +516,17 @@
     }
     drawSeg();
     c.appendChild(h('p', { class: 'muted' }, 'Ask before duty start (late) or before you leave (early). After Aakash approves, the minutes are "informed".'));
-    c.appendChild(seg); c.appendChild(h('label', {}, 'Date')); c.appendChild(date);
+    c.appendChild(seg);
     var eff2 = h('div', {});
     function upd() { if (time.value) effectInto(eff2, { kind: kind, time: time.value, date: date.value }); }
     time.addEventListener('change', upd); date.addEventListener('change', upd); seg.addEventListener('click', upd);
-    c.appendChild(h('label', {}, 'Exact time (arrival or leaving)')); c.appendChild(time); c.appendChild(eff2);
-    c.appendChild(h('div', { class: 'btns' }, button('Ask Aakash', '', function () {
-      return run(api('requestShort', { kind: kind, date: date.value, time: time.value })).then(function (r) { toast(r.repeated ? 'This request was already sent.' : 'Sent to Aakash.'); VIEWS.home(); });
-    })));
+    c.appendChild(h('div', { class: 'grid2' }, [h('div', {}, [h('label', {}, 'Date'), date]), h('div', {}, [h('label', {}, 'Exact time'), time])]));
+    c.appendChild(eff2);
+    var ask = button('Ask Aakash', 'primary', function () {
+      return run(api('requestShort', { kind: kind, date: date.value, time: time.value })).then(function (r) { toast(r.repeated ? 'This request was already sent.' : 'Sent to Aakash.'); state.openPanel = ''; VIEWS.home(); });
+    });
+    withIcon(ask, 'home-early', 18);
+    c.appendChild(h('div', { class: 'btns' }, ask));
     return c;
   }
 
@@ -402,7 +534,7 @@
   VIEWS.apply = function () {
     var f = { kind: 'full', from: addDays(todayStr(), 3), to: addDays(todayStr(), 3), halfStart: state.me.dutyStart, reasonCode: '', reasonText: '', extremeEmergency: false };
     var seg = h('div', { class: 'seg' }), from = h('input', { type: 'date', value: f.from, min: todayStr() }), to = h('input', { type: 'date', value: f.to, min: todayStr() });
-    var half = h('input', { type: 'time', value: f.halfStart }), toWrap = h('div', {}, [h('label', {}, 'Last day'), to]), halfWrap = h('div', { hidden: true }, [h('label', {}, 'Half day starts at (4 h 30 min)'), half]);
+    var half = h('input', { type: 'time', value: f.halfStart }), toWrap = h('div', {}, [h('label', {}, 'Last day'), to]), halfWrap = h('div', { hidden: true }, [h('label', {}, 'Starts at (4 h 30 min)'), half]);
     var reason = h('select', {}, [h('option', { value: '' }, 'Choose a reason')].concat(state.me.reasons.map(function (r) { return h('option', { value: r }, r); })));
     var text = h('textarea', { maxlength: 200, placeholder: 'Write the reason' });
     var result = h('div', {}), mine = h('div', {}), restr = h('div', {}), editId = null;
@@ -420,16 +552,17 @@
         var my = ++seq;
         api('previewLeave', input()).then(function (p) {
           if (my !== seq) return;
-          var map = { auto: ['green', 'Will be auto-approved'], aakash: ['amber', 'Goes to Aakash'], special: ['violet', 'Needs Aakash + Varun'], varun: ['amber', 'Goes to Varun'], recorded: ['green', 'Will be recorded. No approval needed.'], blocked: ['red', ''] };
+          var map = { auto: ['green', 'Will be auto-approved', 'ok'], aakash: ['amber', 'Goes to Aakash', 'user'], special: ['violet', 'Needs Aakash + Varun', 'users'], varun: ['amber', 'Goes to Varun', 'user'], recorded: ['green', 'Will be recorded. No approval needed.', 'ok'], blocked: ['red', '', 'restrict'] };
           var m = map[p.decision];
-          var kids = [h('div', { class: 'result ' + m[0] }, p.decision === 'blocked' ? p.reasons.join(' ') : m[1] + (p.type ? ' · ' + p.type : ''))];
+          var kids = [h('div', { class: 'result ' + m[0] }, [I(m[2], 20), h('span', {}, p.decision === 'blocked' ? p.reasons.join(' ') : m[1] + (p.type ? ' · ' + p.type : ''))])];
           if (p.decision !== 'blocked' && p.decision !== 'auto' && p.decision !== 'recorded') kids.push(h('p', { class: 'muted', style: 'margin-top:6px' }, p.reasons.join(' ')));
           (p.warnings || []).forEach(function (w) {
             var box = h('div', { class: /^This is request number/.test(w) ? 'warn red' : 'warn' }, w);
             if (/extreme emergency/.test(w)) box.appendChild(button(f.extremeEmergency ? 'Marked as extreme emergency' : 'Mark as extreme emergency', 'small', function () { f.extremeEmergency = !f.extremeEmergency; preview(); }));
             kids.push(box);
           });
-          if (p.quota) kids.push(h('p', { class: 'muted', style: 'margin-top:8px' }, 'Leaves this month after this: ' + p.quota.total + ' of 5.'));
+          if (p.quota) kids.push(h('div', { style: 'margin-top:10px' }, [h('div', { class: 'row' }, [h('span', { class: 'muted' }, 'Leaves this month after this'), h('strong', { class: 'num' }, p.quota.total + ' of 5')]),
+            h('div', { class: 'bar' + (p.quota.total > 5 ? ' over' : '') }, h('span', { style: 'width:' + Math.min(100, p.quota.total / 5 * 100) + '%' }))]));
           result.replaceChildren.apply(result, kids);
           send.disabled = p.decision === 'blocked';
         }).catch(function () {});
@@ -445,27 +578,29 @@
     text.addEventListener('input', preview);
     var title = h('h1', {}, 'Apply for leave'), editBar = h('div', {}), dayLabel = null;
     dayLabel = h('label', {}, 'First day');
+    withIcon(send, 'home-early', 18);
     show([title, h('p', { class: 'sub' }, 'Exact dates only. You will see the result before you send.'),
-      h('div', { class: 'card' }, [editBar, restr, seg, dayLabel, from, toWrap, halfWrap, h('label', {}, 'Reason'), reason, h('div', { style: 'height:8px' }), text, result, h('div', { class: 'btns' }, send)]),
+      restr,
+      h('div', { class: 'card' }, [editBar, seg, h('div', { class: 'grid2' }, [h('div', {}, [dayLabel, from]), toWrap, halfWrap]), h('label', {}, 'Reason'), reason, h('div', { style: 'height:8px' }), text, result, h('div', { class: 'btns' }, send)]),
       mine]);
     drawSeg();
     api('myRestrictions').then(function (list) {
-      if (list.length) restr.replaceChildren(h('div', { class: 'warn', style: 'margin:0 0 12px' }, [h('strong', {}, 'Restricted dates'), h('ul', { class: 'list', style: 'margin-top:6px' }, list.map(function (r) {
-        return h('li', {}, niceDate(r.from) + ' to ' + niceDate(r.to) + ': ' + r.note + (r.fromTime ? ' (nobody may be away ' + r.fromTime + '\u2013' + r.toTime + ')' : r.rule === 'no-leave' ? ' (no leave)' : ' (leave counts as 1 violation)'));
+      if (list.length) restr.replaceChildren(h('div', { class: 'card', style: 'border-color:#f6d9a8;background:#fffaf1' }, [h('h2', {}, [I('restrict', 18), 'Restricted dates']), h('ul', { class: 'list' }, list.map(function (r) {
+        return h('li', {}, [h('strong', {}, niceDate(r.from) + (r.to !== r.from ? ' – ' + niceDate(r.to) : '')), ' · ' + r.note, h('div', { class: 'faint' }, r.fromTime ? 'Nobody may be away ' + r.fromTime + '\u2013' + r.toTime : r.rule === 'no-leave' ? 'No leave' : 'Leave counts as 1 violation')]);
       }))]));
     }).catch(function () {});
     api('myLeaves').then(function (list) {
       if (!list.length) return;
-      mine.replaceChildren(h('div', { class: 'card' }, [h('h2', {}, 'My requests'), h('ul', { class: 'list' }, list.slice().reverse().slice(0, 20).map(function (r) {
+      mine.replaceChildren(h('div', { class: 'section-title' }, 'My requests'), h('div', { class: 'card' }, [h('ul', { class: 'list' }, list.slice().reverse().slice(0, 20).map(function (r) {
         var li = h('li', {}, [h('div', { class: 'row' }, [h('strong', {}, niceDates(r.dates) + (r.kind === 'half' ? ' · half day ' + r.halfStart : '')), statusChip(r.status, r.waitingFor)]),
           h('div', { class: 'muted' }, r.type + (r.decisionReason ? ' · ' + r.decisionReason : '') + (r.enteredBy ? ' · entered by ' + r.enteredBy : ''))]);
         if (r.status === 'Approved' || /^(Pending|Special)/.test(r.status)) {
-          li.appendChild(h('div', { class: 'btns' }, [button('Edit', 'small', function () {
+          li.appendChild(h('div', { class: 'btns' }, [button('Edit', 'tiny', function () {
             editId = r.id; f.kind = r.kind; from.value = r.dates[0]; to.value = r.dates[r.dates.length - 1]; half.value = r.halfStart || state.me.dutyStart;
             reason.value = r.reasonCode; text.value = r.reasonText; send.textContent = 'Save changes'; drawSeg(); window.scrollTo(0, 0);
             title.textContent = 'Change your request';
             editBar.replaceChildren(h('div', { class: 'warn', style: 'margin:0 0 12px' }, ['You are changing the request for ' + niceDates(r.dates) + '. Saving sends it for a decision again. ', button('Stop editing', 'small', function () { VIEWS.apply(); })]));
-          }), confirmButton('Cancel this request', 'small danger', 'Tap again to cancel ' + niceDates(r.dates), function () { return run(api('cancelLeave', { id: r.id }), 'Cancelled.').then(VIEWS.apply); })]));
+          }), confirmButton('Cancel this request', 'tiny danger', 'Tap again to cancel ' + niceDates(r.dates), function () { return run(api('cancelLeave', { id: r.id }), 'Cancelled.').then(VIEWS.apply); })]));
         }
         return li;
       }))]));
@@ -481,46 +616,75 @@
     arg = typeof arg === 'string' ? { personId: arg } : (arg || {});
     var personId = arg.personId, month = arg.month || todayStr().slice(0, 7), thisMonth = todayStr().slice(0, 7);
     state.reload = function () { VIEWS.month(arg); };
-    run(api('myMonth', { month: month, personId: personId })).then(function (m) {
-      var L = m.leaves, B = m.bank;
-      var open = function (mo) { state.gen += 1; show(h('p', { class: 'muted' }, 'Loading…')); state.loading = true; VIEWS.month({ personId: personId, month: mo, back: arg.back }); };
-      var cards = [arg.back ? button('‹ Back', 'small', arg.back) : null, h('h1', {}, personId ? m.name : 'My month'),
-        h('p', { class: 'sub' }, MON[+m.month.slice(5) - 1] + ' ' + m.month.slice(0, 4) + (m.locked ? ' · Locked' : '')),
-        h('div', { class: 'btns', style: 'margin:0 0 12px' }, [button('‹ ' + MON[+shiftMonth(month, -1).slice(5) - 1], 'small', function () { open(shiftMonth(month, -1)); }),
-          month < thisMonth ? button(MON[+shiftMonth(month, 1).slice(5) - 1] + ' ›', 'small', function () { open(shiftMonth(month, 1)); }) : null])];
-      cards.push(h('div', { class: 'card' }, [h('h2', {}, 'Leaves'), h('div', { class: 'row' }, [h('span', {}, 'Used'), h('span', { class: 'big' }, L.total + ' / ' + L.free)]),
+    // Speed: the last copy of this page (kept for 5 minutes on this phone only) is shown at once, and the fresh
+    // copy from the server replaces it as soon as it arrives. Nothing is ever decided from the kept copy.
+    var key = month + '|' + (personId || ''), hit = MONTH_CACHE[key];
+    if (hit && (Date.now() - hit.at > 300000 || hit.who !== state.me.id)) hit = null;
+    var gen0 = state.gen;
+    if (hit) { draw(hit.m); state.loading = false; }
+    (hit ? api('myMonth', { month: month, personId: personId }) : run(api('myMonth', { month: month, personId: personId }))).then(function (m) {
+      MONTH_CACHE[key] = { m: m, at: Date.now(), who: state.me.id };
+      if (gen0 !== state.gen) return;
+      if (hit && JSON.stringify(hit.m) === JSON.stringify(m)) return; // nothing changed
+      if (hit && typing()) return; // never redraw under someone writing a dispute
+      draw(m);
+    }).catch(function () {});
+    function draw(m) {
+      var L = m.leaves, B = m.bank, lad = m.ladder;
+      var open = function (mo) { state.gen += 1; show(skeleton()); state.loading = true; VIEWS.month({ personId: personId, month: mo, back: arg.back }); };
+      var cards = [arg.back ? button('‹ Back', 'tiny back', arg.back) : null, h('h1', {}, personId ? m.name : 'My month'),
+        h('div', { class: 'month-nav' }, [button('‹ ' + MON[+shiftMonth(month, -1).slice(5) - 1], 'tiny', function () { open(shiftMonth(month, -1)); }),
+          h('span', { class: 'm' }, MON[+m.month.slice(5) - 1] + ' ' + m.month.slice(0, 4) + (m.locked ? ' · Locked' : '')),
+          month < thisMonth ? button(MON[+shiftMonth(month, 1).slice(5) - 1] + ' ›', 'tiny', function () { open(shiftMonth(month, 1)); }) : h('span', { style: 'width:60px' })])];
+      cards.push(h('div', { class: 'rings' }, [
+        ring(L.total / L.free, L.total > L.free ? 'var(--red)' : 'var(--blue)', L.total + '/' + L.free, 'Leaves used'),
+        ring(B.left / B.minutes, B.beyond ? 'var(--red)' : B.left <= 30 ? 'var(--amber)' : 'var(--green)', B.left + 'm', 'Bank left'),
+        ring(Math.min(1, lad.violations / 3), lad.violations ? 'var(--red)' : 'var(--green)', String(lad.violations), lad.violations === 1 ? 'Violation' : 'Violations')]));
+      cards.push(acc('apply', 'Leaves', L.total + ' of ' + L.free + ' used · ' + L.left + ' left', [h('div', { class: 'row' }, [h('span', {}, 'Used'), h('span', { class: 'big' }, L.total + ' / ' + L.free)]),
         h('div', { class: 'bar' + (L.total > L.free ? ' over' : '') }, h('span', { style: 'width:' + Math.min(100, L.total / L.free * 100) + '%' })),
         h('p', { class: 'muted' }, 'Roster Sundays ' + L.rosterSundays + ' · Leaves taken ' + L.taken + ' · Left ' + L.left),
         h('p', { class: 'muted' }, 'Emergencies ' + L.emergencies + ' of ' + L.emergenciesAllowed + (L.emergencies >= L.emergenciesAllowed ? ' · the next emergency is a violation' : '')),
-        L.undecided && L.undecided.length ? h('p', { class: 'muted' }, 'Counted, not decided yet: ' + L.undecided.map(niceDate).join(', ') + ' (away, and the request is still waiting)') : null]));
-      cards.push(h('div', { class: 'card' }, [h('h2', {}, '2-hour bank'), h('div', { class: 'row' }, [h('span', {}, 'Left'), h('span', { class: 'big' }, B.left + ' min')]),
+        L.undecided && L.undecided.length ? h('p', { class: 'muted' }, 'Counted, not decided yet: ' + L.undecided.map(niceDate).join(', ') + ' (away, and the request is still waiting)') : null], true));
+      cards.push(acc('wallet', '2-hour bank', B.left + ' min left · passes ' + B.passesUsed + ' of ' + B.passes + ' used', [h('div', { class: 'row' }, [h('span', {}, 'Left'), h('span', { class: 'big' }, B.left + ' min')]),
         h('div', { class: 'bar' + (B.beyond ? ' over' : '') }, h('span', { style: 'width:' + Math.min(100, B.used / B.minutes * 100) + '%' })),
         h('p', { class: 'muted' }, 'Used ' + B.used + ' of ' + B.minutes + ' min' + (B.beyond ? ' · ' + B.beyond + ' min beyond the bank' : '') + ' · Not-informed passes ' + B.passesUsed + ' of ' + B.passes),
         B.days.length ? h('ul', { class: 'list' }, B.days.map(function (d) {
           var what = d.kind === 'late' ? d.minutes + ' min late' : d.kind === 'early' ? 'left ' + d.minutes + ' min early' : 'out ' + d.minutes + ' min';
-          return h('li', {}, niceDate(d.date) + ': ' + what + ' (' + d.counted + ' counted, ' + (d.informed ? 'informed' : 'not informed') + ')' + (d.notes.length ? ' · ' + d.notes.join(' · ') : ''));
-        })) : null]));
-      var lad = m.ladder;
-      cards.push(h('div', { class: 'card' }, [h('h2', {}, 'Violations'), h('div', { class: 'row' }, [h('span', {}, 'This month'), h('span', { class: 'big' }, String(lad.violations))]),
+          return h('li', {}, [h('div', { class: 'row' }, [h('strong', {}, niceDate(d.date) + ': ' + what), h('span', { class: 'chip ' + (d.informed ? 'green' : 'amber') }, d.informed ? 'informed' : 'not informed')]),
+            h('div', { class: 'faint' }, d.counted + ' counted' + (d.notes.length ? ' · ' + d.notes.join(' · ') : ''))]);
+        })) : h('p', { class: 'faint' }, 'Nothing used this month.')], B.days.length > 0 && !personId));
+      var vbody = [h('div', { class: 'row' }, [h('span', {}, 'This month'), h('span', { class: 'big' }, String(lad.violations))]),
         h('p', { class: 'muted' }, lad.violations === 0 ? 'None. 1st violation is a record only.' : lad.notice ? 'Notice stage. Varun decides.' : lad.bonusLost ? 'Rs ' + lad.bonusAmount + ' discipline bonus and target allowance would be lost. 1 more = notice.' : 'Record only. 1 more violation = discipline bonus and target allowance would be lost.'),
         m.last3 ? h('p', { class: 'muted' }, 'Last 3 months: ' + m.last3.map(function (x) { return MON[+x.month.slice(5) - 1] + ' ' + x.violations; }).join(' · ')) : null,
         m.violations.length ? h('ul', { class: 'list' }, m.violations.map(function (v) {
-          var li = h('li', {}, niceDate(v.date) + ': ' + (v.label || RULE_TEXT[v.rule] || v.rule.replace('manual:', 'Recorded by Aakash: ')));
+          var li = h('li', {}, h('strong', {}, niceDate(v.date) + ': ' + (v.label || RULE_TEXT[v.rule] || v.rule.replace('manual:', 'Recorded by Aakash: '))));
           if (v.note) li.appendChild(h('div', { class: 'muted' }, 'Note: ' + v.note));
           if (v.disputeState) li.appendChild(h('div', { class: 'muted' }, 'Dispute: ' + v.disputeState));
           else if (!personId && Date.now() - v.createdAt < 86400000) {
-            var why = h('input', { placeholder: 'Why do you dispute it?', maxlength: 200 });
+            var why = h('input', { placeholder: 'Why do you dispute it?', maxlength: 200, style: 'margin-top:8px' });
             li.appendChild(why);
-            li.appendChild(button('Dispute (within 24 hours)', 'small', function () { return run(api('disputeViolation', { id: v.id, text: why.value }), 'Sent to Varun.').then(function () { VIEWS.month(arg); }); }));
+            li.appendChild(h('div', { class: 'btns' }, button('Dispute (within 24 hours)', 'small', function () { return run(api('disputeViolation', { id: v.id, text: why.value }), 'Sent to Varun.').then(function () { VIEWS.month(arg); }); })));
           }
           return li;
-        })) : null]));
-      if (m.wouldBeDeducted) cards.push(h('div', { class: 'card est' }, [h('h2', {}, m.onPayroll ? 'Would be deducted' : 'If you were on payroll'),
+        })) : null];
+      cards.push(acc('violation', 'Violations', lad.violations === 0 ? 'None this month' : lad.violations + ' this month', vbody, lad.violations > 0));
+      if (m.wouldBeDeducted) cards.push(h('div', { class: 'card est' }, [h('h2', {}, [I('info', 18), m.onPayroll ? 'Would be deducted' : 'If you were on payroll']),
         h('div', { class: 'row' }, [h('span', {}, 'Estimate'), h('span', { class: 'big' }, 'Rs ' + m.wouldBeDeducted.total)]),
         h('ul', { class: 'list' }, m.wouldBeDeducted.lines.map(function (l) { return h('li', {}, l); })), h('small', {}, m.wouldBeDeducted.label)]));
       show(cards);
-    }).catch(function () {});
+    }
   };
+  // A small progress ring (CSS, no library).
+  function ring(frac, color, value, label) {
+    frac = Math.max(0, Math.min(1, isFinite(frac) ? frac : 0));
+    // A CSS ring (conic gradient): no SVG to build, cheapest to draw.
+    return h('div', { class: 'ring' }, [h('div', { class: 'rc', style: 'background:conic-gradient(' + color + ' ' + Math.round(frac * 360) + 'deg,#edf1f7 0)' }, h('span', {}, String(value))), h('div', { class: 'k' }, label)]);
+  }
+  // A section that opens and closes (details/summary: no script needed).
+  function acc(icon, title, summary, body, open) {
+    return h('details', { class: 'acc', open: open ? true : false }, [h('summary', {}, [h('span', { class: 'icon-tile' }, I(icon, 20)), h('span', { class: 'grow' }, [title, h('span', { class: 's' }, summary)]), I('down', 20, 'chev')]),
+      h('div', { class: 'body' }, body)]);
+  }
 
   // ---------- approvals ----------
   VIEWS.approve = function () {
@@ -529,65 +693,70 @@
       if (seq !== state.seq) return;
       state.auto = wasAuto ? state.gen + 1 : 0;
       state.badge = a.leaves.length + a.outings.length + a.devices.length + a.absences.length + a.shorts.length + (a.dress || []).length; drawTabs();
-      var cards = [h('h1', {}, 'Approvals'), h('p', { class: 'sub' }, state.badge ? state.badge + ' waiting' : 'Nothing is waiting.')];
+      var cards = [h('h1', {}, 'Approvals'), h('p', { class: 'sub' }, state.badge ? state.badge + ' waiting for a decision' : 'Nothing is waiting.')];
+      if (!state.badge && !(a.outNow || []).length) cards.push(h('div', { class: 'card' }, h('div', { class: 'empty' }, [I('ok', 34), h('b', {}, 'All clear'), h('div', {}, 'New requests appear here and on the badge below.')])));
       function decide(label, okFn, noFn) {
         var why = h('input', { placeholder: 'Reason (required to reject)', maxlength: 120 });
-        return h('div', {}, [why, h('div', { class: 'btns' }, [button(label || 'Approve', 'good', function () { return okFn(why.value).then(VIEWS.approve); }),
+        return h('div', { style: 'margin-top:12px' }, [why, h('div', { class: 'btns' }, [button(label || 'Approve', 'good', function () { return okFn(why.value).then(VIEWS.approve); }),
           noFn ? button('Reject', 'danger', function () { return noFn(why.value).then(VIEWS.approve); }) : null])]);
       }
+      function head(name, kind, chip) { return h('div', { class: 'req-head' }, [avatar(name), h('div', { class: 'grow' }, [h('strong', { class: 't' }, name), h('div', { class: 's' }, kind)]), chip]); }
       a.leaves.forEach(function (r) {
-        cards.push(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('strong', {}, r.name), statusChip(r.status, r.waitingFor)]),
-          h('p', {}, niceDates(r.dates) + (r.kind === 'half' ? ' · half day ' + r.halfStart : '') + ' · ' + r.type),
-          h('p', { class: 'muted' }, r.reasonCode + ': ' + r.reasonText),
+        var cx = r.context, facts = cx && cx.month ? h('div', { class: 'facts' }, [
+          h('div', { class: 'fact' }, [h('b', {}, cx.month.leaves + ' / ' + cx.month.free), 'leaves this month']), h('div', { class: 'fact' }, [h('b', {}, String(cx.month.emergencies)), 'emergencies']),
+          h('div', { class: 'fact' }, [h('b', {}, cx.month.bankLeft + ' min'), 'bank left']), h('div', { class: 'fact' }, [h('b', {}, String(cx.month.violations)), 'violations'])]) : null;
+        cards.push(h('div', { class: 'card' }, [head(r.name, 'Leave · ' + r.type, statusChip(r.status, r.waitingFor)),
+          h('div', { class: 'req-main' }, [h('strong', {}, niceDates(r.dates) + (r.kind === 'half' ? ' · half day ' + r.halfStart : '')), h('div', { class: 'muted' }, r.reasonCode + ': ' + r.reasonText)]),
           r.route === 'special' ? h('p', { class: 'muted' }, 'Aakash: ' + (r.approvals.aakash || 'waiting') + ' · Varun: ' + (r.approvals.varun || 'waiting')) : null,
-          r.context && r.context.tooMany ? h('div', { class: 'warn red' }, 'Request number ' + r.context.tooMany + ' from ' + r.name + ' on that day. Too many: check what the issue is.') : null,
-          r.context && r.context.ruleResult.length ? h('p', { class: 'muted' }, 'Why it needs you: ' + r.context.ruleResult.join(' ')) : null,
-          r.context ? h('p', { class: 'muted' }, 'Also away: ' + (r.context.awayToo.length ? r.context.awayToo.map(function (x) { return x.name + ' (' + niceDate(x.date) + ', ' + x.why + ')'; }).join(', ') : 'nobody')) : null,
-          r.context && r.context.month ? h('p', { class: 'muted' }, 'Month so far: ' + r.context.month.leaves + ' of ' + r.context.month.free + ' leaves · ' + r.context.month.emergencies + ' emergencies · bank ' + r.context.month.bankLeft + ' min left · ' + r.context.month.violations + ' violations') : null,
-          button('Open ' + r.name + '’s month', 'small', function () { go('month', { personId: r.personId, month: r.dates[0].slice(0, 7), back: function () { go('approve'); } }); }),
+          cx && cx.tooMany ? h('div', { class: 'warn red' }, 'Request number ' + cx.tooMany + ' from ' + r.name + ' on that day. Too many: check what the issue is.') : null,
+          cx && cx.ruleResult.length ? h('div', { class: 'warn' }, 'Why it needs you: ' + cx.ruleResult.join(' ')) : null,
+          cx ? h('p', { class: 'muted', style: 'margin-top:8px' }, [I('users', 15), ' Also away: ' + (cx.awayToo.length ? cx.awayToo.map(function (x) { return x.name + ' (' + niceDate(x.date) + ', ' + x.why + ')'; }).join(', ') : 'nobody')]) : null,
+          facts,
+          h('div', { class: 'btns' }, button('Open ' + r.name + '’s month', 'tiny', function () { go('month', { personId: r.personId, month: r.dates[0].slice(0, 7), back: function () { go('approve'); } }); })),
           decide('Approve', function (w) { return run(api('decideLeave', { id: r.id, approve: true, reason: w })).then(function (x) { toast(x.status); }); },
             function (w) { return run(api('decideLeave', { id: r.id, approve: false, reason: w }), 'Rejected.'); })]));
       });
       a.shorts.forEach(function (q) {
-        cards.push(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('strong', {}, q.name + (q.kind === 'late' ? ' \u00b7 Coming late' : ' \u00b7 Leaving early')), h('span', { class: 'chip amber' }, 'Pending')]),
-          h('p', {}, niceDate(q.date) + ' \u00b7 ' + (q.kind === 'late' ? 'arriving at ' : 'leaving at ') + q.time),
+        cards.push(h('div', { class: 'card' }, [head(q.name, q.kind === 'late' ? 'Coming late' : 'Leaving early', h('span', { class: 'chip amber' }, 'Pending')),
+          h('div', { class: 'req-main' }, h('strong', {}, niceDate(q.date) + ' · ' + (q.kind === 'late' ? 'arriving at ' : 'leaving at ') + q.time)),
           decide('Approve', function () { return run(api('decideShort', { id: q.id, approve: true }), 'Approved.'); }, function (w) { return run(api('decideShort', { id: q.id, approve: false, reason: w }), 'Rejected.'); })]));
       });
       a.outings.forEach(function (o) {
-        if (o.status === 'Pending') cards.push(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('strong', {}, o.name + ' · Going out'), h('span', { class: 'chip amber' }, 'Pending')]),
-          h('p', {}, o.reason + ' · about ' + o.expectedMinutes + ' min'),
+        if (o.status === 'Pending') cards.push(h('div', { class: 'card' }, [head(o.name, 'Going out', h('span', { class: 'chip amber' }, 'Pending')),
+          h('div', { class: 'req-main' }, [h('strong', {}, o.reason), ' · about ' + o.expectedMinutes + ' min']),
           decide('Approve', function () { return run(api('decideOuting', { id: o.id, approve: true }), 'Approved.'); }, function (w) { return run(api('decideOuting', { id: o.id, approve: false, reason: w }), 'Rejected.'); })]));
         else {
           var fix = h('input', { type: 'time' });
-          cards.push(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('strong', {}, o.name + ' is back'), h('span', { class: 'chip blue' }, o.minutes + ' min')]),
-            h('p', {}, 'Out ' + timeOf(o.approvedAt) + '–' + timeOf(o.backAt)), h('label', {}, 'Correct the back time (only if wrong)'), fix,
+          cards.push(h('div', { class: 'card' }, [head(o.name, 'Back from going out', h('span', { class: 'chip blue' }, o.minutes + ' min')),
+            h('div', { class: 'req-main' }, h('strong', {}, 'Out ' + timeOf(o.approvedAt) + '–' + timeOf(o.backAt))),
+            h('details', { class: 'more-info' }, [h('summary', {}, 'Correct the back time (only if wrong)'), fix]),
             h('div', { class: 'btns' }, button('Confirm back', 'good', function () { return run(api('confirmBack', { id: o.id, correctedTime: fix.value || undefined }), 'Confirmed.').then(VIEWS.approve); }))]));
         }
       });
       (a.outNow || []).forEach(function (o) {
         var at = h('input', { type: 'time' });
-        cards.push(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('strong', {}, o.name + ' is out'), h('span', { class: 'chip amber' }, 'Since ' + timeOf(o.approvedAt))]),
-          h('p', {}, o.reason + ' · about ' + o.expectedMinutes + ' min'), h('label', {}, 'If the person forgot to tap I’m back: time they returned'), at,
+        cards.push(h('div', { class: 'card' }, [head(o.name, 'Is out right now', h('span', { class: 'chip amber' }, 'Since ' + timeOf(o.approvedAt))),
+          h('div', { class: 'req-main' }, [h('strong', {}, o.reason), ' · about ' + o.expectedMinutes + ' min']), h('label', {}, 'If the person forgot to tap I’m back: time they returned'), at,
           h('div', { class: 'btns' }, button('Close this outing', '', function () { return run(api('confirmBack', { id: o.id, correctedTime: at.value }), 'Closed.').then(VIEWS.approve); }))]));
       });
       (a.dress || []).forEach(function (d) {
-        cards.push(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('strong', {}, d.name + ' \u00b7 Dress check'), h('span', { class: 'chip amber' }, 'Possible issue')]),
-          h('p', {}, niceDate(d.date) + ': ' + d.issues.join(', ') + (d.belt === 'issue' ? ' (hint: belt not seen)' : '')), h('p', { class: 'muted' }, 'The app only flags. Look at the photo and decide.'),
+        cards.push(h('div', { class: 'card' }, [head(d.name, 'Dress check', h('span', { class: 'chip amber' }, 'Possible issue')),
+          h('div', { class: 'req-main' }, niceDate(d.date) + ': ' + d.issues.join(', ') + (d.belt === 'issue' ? ' (hint: belt not seen)' : '')), h('p', { class: 'muted' }, 'The app only flags. Look at the photo and decide.'),
           window.GJPhoto ? window.GJPhoto(d.photoId) : null,
           h('div', { class: 'btns' }, [button('Confirm', 'danger', function () { return run(api('decideDress', { id: d.id, confirm: true })).then(function (r) { toast(r.result === 'violation' ? 'Violation recorded.' : 'Noted, within grace.'); VIEWS.approve(); }); }),
             button('Dismiss', 'good', function () { return run(api('decideDress', { id: d.id, confirm: false }), 'Dismissed.').then(VIEWS.approve); })])]));
       });
       a.absences.forEach(function (r) {
         var why = h('input', { placeholder: 'Reason (required to excuse or take back)', maxlength: 120 });
-        cards.push(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('strong', {}, r.name), h('span', { class: 'chip red' }, 'Absent – unannounced')]), h('p', {}, niceDates(r.dates) + ' · 1 violation recorded'), why,
+        cards.push(h('div', { class: 'card' }, [head(r.name, 'Absent with no request', h('span', { class: 'chip red' }, 'Absent – unannounced')), h('div', { class: 'req-main' }, h('strong', {}, niceDates(r.dates) + ' · 1 violation recorded')), why,
           h('div', { class: 'btns' }, [button('Humanitarian – excused', '', function () { return run(api('excuseAbsence', { id: r.id, reason: why.value }), 'Excused.').then(VIEWS.approve); }),
             button('Keep as absent', '', function () { return run(api('keepAbsent', { id: r.id }), 'Kept as absent.').then(VIEWS.approve); }),
             button('Was at work: take back', '', function () { return run(api('cancelLeave', { id: r.id, reason: why.value }), 'Absence taken back. Enter the check-in under More.').then(VIEWS.approve); })]),
-          h('p', { class: 'muted' }, 'Excused: the violation goes, the day stays a leave day. Taken back: the person was at work (phone or app problem); write the reason above.')]));
+          h('p', { class: 'faint', style: 'margin-top:8px' }, 'Excused: the violation goes, the day stays a leave day. Taken back: the person was at work (phone or app problem); write the reason above.')]));
       });
       a.devices.forEach(function (d) {
-        cards.push(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('strong', {}, d.name + ' · New phone'), h('span', { class: 'chip amber' }, 'Pending')]), h('p', { class: 'muted' }, d.label),
-          d.ownerRecovery ? h('p', { class: 'muted' }, 'The owner is signing in on a new phone and cannot approve it himself. Approve only after he confirms it to you in person or by a call. His old phone stops working.') : null,
+        cards.push(h('div', { class: 'card' }, [head(d.name, 'New phone', h('span', { class: 'chip amber' }, 'Pending')), h('p', { class: 'muted', style: 'margin-top:8px' }, [I('phone', 15), ' ' + d.label]),
+          d.ownerRecovery ? h('div', { class: 'warn' }, 'The owner is signing in on a new phone and cannot approve it himself. Approve only after he confirms it to you in person or by a call. His old phone stops working.') : null,
           d.askedAgainAt ? h('div', { class: 'warn' }, 'This sign-in was repeated at ' + timeOf(d.askedAgainAt) + '. The request now belongs to the phone that asked last. Check with ' + d.name + ' before you approve.') : null,
           h('div', { class: 'btns' }, [button('Approve phone', 'good', function () { return run(api('decideDevice', { id: d.id, approve: true }), 'Phone approved.').then(VIEWS.approve); }),
             d.ownerRecovery ? null : button('Reject', 'danger', function () { return run(api('decideDevice', { id: d.id, approve: false }), 'Rejected.').then(VIEWS.approve); })])]));
@@ -598,12 +767,20 @@
 
   // ---------- more ----------
   VIEWS.more = function () {
-    var cards = [h('h1', {}, 'More')];
-    if (state.me.role === 'owner') {
+    var me = state.me;
+    var cards = [h('h1', {}, 'More'), h('div', { class: 'card profile' }, [avatar(me.name, 'lg'), h('div', { class: 'grow' }, [h('div', { class: 't' }, me.name),
+      h('div', { class: 's' }, me.group + ' · Duty ' + me.dutyStart + '–' + me.dutyEnd)]), me.role !== 'staff' ? h('span', { class: 'chip blue' }, me.role === 'owner' ? 'Owner' : 'Manager') : null])];
+    if (window.GJProgress) cards.push(h('div', { class: 'menu-group' }, [h('div', { class: 'section-title' }, 'Progress'),
+      h('button', { type: 'button', class: 'menu-item', onclick: function () { window.GJProgress.open('me'); } }, [h('span', { class: 'icon-tile green' }, I('award', 20)), h('span', { class: 'grow' }, ['My progress', h('span', { class: 's' }, 'Level, streak and badges')]), I('right', 18, 'chev')]),
+      h('button', { type: 'button', class: 'menu-item', onclick: function () { window.GJProgress.open('team'); } }, [h('span', { class: 'icon-tile violet' }, I('trophy', 20)), h('span', { class: 'grow' }, ['Team progress', h('span', { class: 's' }, 'Everyone’s level and badges')]), I('right', 18, 'chev')])]));
+    if (window.GJMenu) cards.push(window.GJMenu());
+    if (me.role === 'owner') {
       var sel = h('select', {}, h('option', { value: '' }, 'Choose a person')), out = h('div', {});
       api('names').then(function (l) { l.forEach(function (p) { sel.appendChild(h('option', { value: p.id }, p.name)); }); });
-      cards.push(h('div', { class: 'card' }, [h('h2', {}, 'Set a PIN'), h('p', { class: 'muted' }, 'A new PIN is made here and shown once. Send it from your own WhatsApp.'), sel,
-        h('div', { class: 'btns' }, confirmButton('Create new PIN', '', function () { return sel.value ? 'Tap again: ' + sel.options[sel.selectedIndex].text + '’s old PIN will stop working' : 'Choose a person first'; }, function () {
+      cards.push(h('div', { class: 'section-title' }, 'Account'));
+      cards.push(h('details', { class: 'acc' }, [h('summary', {}, [h('span', { class: 'icon-tile' }, I('key', 20)), h('span', { class: 'grow' }, ['Set a PIN', h('span', { class: 's' }, 'Owner only · shown once')]), I('down', 20, 'chev')]),
+        h('div', { class: 'body' }, [h('p', { class: 'muted' }, 'A new PIN is made here and shown once. Send it from your own WhatsApp.'), sel,
+        h('div', { class: 'btns' }, confirmButton('Create new PIN', 'primary', function () { return sel.value ? 'Tap again: ' + sel.options[sel.selectedIndex].text + '’s old PIN will stop working' : 'Choose a person first'; }, function () {
           if (!sel.value) return Promise.resolve();
           var pin = String(1000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9000));
           var name = sel.options[sel.selectedIndex].text;
@@ -612,11 +789,11 @@
             out.replaceChildren(h('div', { class: 'result green' }, name + ': ' + pin), h('p', { class: 'muted', style: 'margin-top:6px' }, 'Shown once. It is not stored in readable form.'),
               h('div', { class: 'btns' }, h('a', { href: 'https://wa.me/?text=' + encodeURIComponent(textMsg), target: '_blank', rel: 'noopener' }, h('button', { type: 'button' }, 'Open WhatsApp with this message'))));
           });
-        })), out]));
-    }
-    if (window.GJMenu) cards.push(window.GJMenu());
-    cards.push(h('div', { class: 'card' }, [h('h2', {}, 'Account'), h('p', {}, state.me.name + ' · ' + state.me.group),
-      h('div', { class: 'btns' }, button('Sign out', 'danger', function () { return signOut().then(viewLogin); }))]));
+        })), out])]));
+    } else cards.push(h('div', { class: 'section-title' }, 'Account'));
+    var so = button('Sign out', 'danger', function () { return signOut().then(viewLogin); });
+    withIcon(so, 'logout', 18);
+    cards.push(h('div', { class: 'card' }, [h('p', { class: 'muted' }, 'Signing out removes this phone’s sign-in. You will need your PIN again.'), h('div', { class: 'btns' }, so)]));
     show(cards);
   };
 
@@ -629,16 +806,25 @@
 
   // ---------- start ----------
   function start() {
-    return api('me').then(function (me) { state.me = me; state.offset = me.serverTime - Date.now(); try { sessionStorage.removeItem('gjleave.reloaded'); } catch (e) { /* fine */ } go('home'); }, function (e) {
+    return Promise.all([api('me'), loadExtras()]).then(function (r) { var me = r[0]; state.me = me; state.offset = me.serverTime - Date.now(); try { sessionStorage.removeItem('gjleave.reloaded'); } catch (e) { /* fine */ } go('home'); }, function (e) {
       if (e.code === 'AUTH') return;
       tabsEl.hidden = true;
       show([h('h1', {}, 'Could not load'), h('div', { class: 'card' }, [h('p', {}, e.message || 'Check the connection and try again.'), h('div', { class: 'btns' }, [button('Try again', 'primary', function () { return start(); }), button('Sign in with PIN', '', function () { viewLogin(); })])])]);
     });
   }
-  window.GJApp = { h: h, show: show, toast: toast, api: api, run: run, button: button, confirmButton: confirmButton, whenOf: whenOf, state: state, VIEWS: VIEWS, go: go, drawTabs: drawTabs,
+  window.GJAvatar = avatar;
+  window.GJApp = { skeleton: skeleton, avatar: avatar, I: I, h: h, show: show, toast: toast, api: api, run: run, button: button, confirmButton: confirmButton, whenOf: whenOf, state: state, VIEWS: VIEWS, go: go, drawTabs: drawTabs,
     niceDate: niceDate, niceDates: niceDates, timeOf: timeOf, todayStr: todayStr, addDays: addDays, statusChip: statusChip, MON: MON, RULE_TEXT: RULE_TEXT, position: position, shiftMonth: shiftMonth };
   try { if (navigator.serviceWorker && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js'); } catch (e) { /* the app works without it */ }
-  function boot() { if (state.session.deviceToken) start(); else viewLogin(); }
+  function boot() {
+    if (state.session.deviceToken) start();
+    else {
+      viewLogin();
+      // While the person types the PIN: never before the sign-in screen is fully shown.
+      var pre = function () { (window.requestIdleCallback || setTimeout)(function () { loadExtras().catch(function () { /* tried again at sign-in */ }); }); };
+      if (document.readyState === 'complete' || !window.addEventListener) pre(); else window.addEventListener('load', pre);
+    }
+  }
   if (BROKEN) show([h('h1', {}, 'GJ Leave & Attendance'), h('div', { class: 'card' }, [h('p', {}, 'The app could not load completely. Check your internet connection, close the app and open it again.'), h('p', { class: 'muted' }, 'Nothing was saved. If this stays, tell Varun.')])]);
-  else if (DEMO) { var s = document.createElement('script'); s.src = 'mock-server.js'; s.onload = boot; document.body.appendChild(s); } else boot();
+  else if (DEMO) { var s = document.createElement('script'); s.src = 'mock-server.js'; s.onload = function () { if (window.GJMock && GJMock.seedHistory) GJMock.seedHistory(); boot(); }; document.body.appendChild(s); } else boot();
 })();

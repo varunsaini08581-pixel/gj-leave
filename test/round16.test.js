@@ -236,7 +236,7 @@ test('L7 one MonthSheet "result" cell damaged by hand: the locked month report c
 let ui = null;
 function phone() {
   if (ui) return ui;
-  try { ui = JSON.parse(execFileSync('python3', ['/home/claude/findings/repro-round16-ui.py'], { encoding: 'utf8', timeout: 400000 })); }
+  try { ui = JSON.parse(execFileSync('python3', [__dirname + '/repro-round16-ui.py'], { encoding: 'utf8', timeout: 400000 })); }
   catch (e) { ui = { skip: 'python3 / Playwright could not run: ' + String(e.message).slice(0, 120) }; }
   return ui;
 }

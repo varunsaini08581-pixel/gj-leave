@@ -20,7 +20,7 @@
   function nextMonth(m) { var y = +m.slice(0, 4), n = +m.slice(5) + 1; if (n > 12) { n = 1; y += 1; } return y + '-' + (n < 10 ? '0' + n : n); }
   function monthName(m) { return A.MON[+m.slice(5) - 1] + ' ' + m.slice(0, 4); }
   function monthNav(m, fn) {
-    return h('div', { class: 'month-nav' }, [button('‹ ' + A.MON[+prevMonth(m).slice(5) - 1], 'tiny', function () { fn(prevMonth(m)); }), h('span', { class: 'm' }, monthName(m)), button(A.MON[+nextMonth(m).slice(5) - 1] + ' ›', 'tiny', function () { fn(nextMonth(m)); })]);
+    return h('div', { class: 'month-nav' }, [button('‹ ' + monthName(prevMonth(m)), 'tiny', function () { fn(prevMonth(m)); }), h('span', { class: 'm' }, monthName(m)), button(monthName(nextMonth(m)) + ' ›', 'tiny', function () { fn(nextMonth(m)); })]);
   }
 
   // A photo is fetched through the API (private Drive folder), never by a public link.
@@ -68,7 +68,7 @@
       if (!items.length) return null;
       return h('div', { class: 'menu-group' }, [h('div', { class: 'section-title' }, g[0])].concat(items.map(function (it) {
         return h('button', { type: 'button', class: 'menu-item', onclick: function () { open(it[1]); } }, [h('span', { class: 'icon-tile' }, I(it[2], 20)),
-          h('span', { class: 'grow' }, it[0]), it[3] ? h('span', { class: 'owner' }, 'Owner') : null, I('right', 18, 'chev')]);
+          it[0], it[3] ? h('span', { class: 'owner' }, 'Owner') : null, I('right', 18, 'chev')]);
       })));
     }));
   };

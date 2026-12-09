@@ -216,7 +216,7 @@ test('L4b shop-closed day: Harsh comes in at 12:00; nothing is counted, but the 
 let ui = null;
 function phone() {
   if (ui) return ui;
-  try { ui = JSON.parse(execFileSync('python3', ['/home/claude/findings/repro-round18-ui.py'], { encoding: 'utf8', timeout: 240000 })); }
+  try { ui = JSON.parse(execFileSync('python3', [__dirname + '/repro-round18-ui.py'], { encoding: 'utf8', timeout: 240000 })); }
   catch (e) { ui = { skip: 'python3 did not answer: ' + String(e.message).slice(0, 200) }; }
   return ui;
 }

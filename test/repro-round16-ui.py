@@ -1,3 +1,4 @@
+import os, subprocess
 # Round 16 phone-app reproducers (python3 + Playwright, demo mode on 127.0.0.1 only, nothing outside is contacted).
 # Prints one JSON object. Used by repro-round16.test.js; can be run alone: python3 repro-round16-ui.py
 import subprocess, time, datetime, sys, json
@@ -14,7 +15,12 @@ out = {}
 ONLY = sys.argv[1:]
 
 def page(p, w=390, h=700, poll=True, cam=False, locale=None):
-    b = p.chromium.launch(args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] if cam else [])
+    # Owner 7 Dec 2026: the app refuses a black camera picture; the default fake camera is black in headless
+    # Chromium, so the fake camera plays a small test video instead.
+    fake = '/tmp/gj-fake-cam.y4m'
+    if cam and not os.path.exists(fake):
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=10', '-t', '2', '-pix_fmt', 'yuv420p', fake], check=True)
+    b = p.chromium.launch(args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--use-file-for-fake-video-capture=' + fake] if cam else [])
     kw = dict(viewport={'width': w, 'height': h}, has_touch=True, is_mobile=True)
     if locale: kw['locale'] = locale
     if cam: kw['permissions'] = ['camera']
@@ -32,7 +38,7 @@ def login(pg, url, who, goto=True):
         pg.click('text=Demo only: approve this phone'); pg.click('button:has-text("Sign in")')
     pg.wait_for_selector('text=Hello,')
 def tab(pg, name):
-    pg.evaluate("n=>{[].slice.call(document.querySelectorAll('#tabs button')).filter(b=>b.firstChild.textContent===n)[0].click()}", name); pg.wait_for_timeout(400)
+    pg.evaluate("n=>{[].slice.call(document.querySelectorAll('#tabs button')).filter(b=>(b.querySelector('span')||b.firstChild).textContent===n)[0].click()}", name); pg.wait_for_timeout(400)
 def other(pg, who, action, args=None):
     # another person, on another (approved) phone
     return pg.evaluate("""([who,a,b])=>{var r=GJMock.handle({action:'login',args:{personId:who,pin:'1234',deviceToken:window['__t_'+who]||null,deviceLabel:'other phone'},clientVersion:1});
@@ -53,7 +59,7 @@ def ua(p):
     out['UA_setup'] = [other(pg, 'bhawna', 'requestShort', {'kind': 'late', 'date': '2026-11-21', 'time': '10:30'}), other(pg, 'bhawna', 'requestShort', {'kind': 'late', 'date': '2026-11-23', 'time': '11:00'})]
     tab(pg, 'Approvals'); pg.wait_for_selector('button:has-text("Reject")')
     pos = pg.evaluate("()=>{var c=[].slice.call(document.querySelectorAll('.card')).filter(c=>/23 Nov/.test(c.textContent)&&/Bhawna/.test(c.textContent))[0];var bt=c.querySelector('button.good');bt.scrollIntoView({block:'center'});var r=bt.getBoundingClientRect();return [r.left+r.width/2, r.top+r.height/2]}")
-    under = "([x,y])=>{var e=document.elementFromPoint(x,y);var c=e&&e.closest('.card');return (e?e.textContent:'')+' @ '+(c?c.querySelector('strong').textContent+' / '+c.querySelectorAll('p')[0].textContent:'')}"
+    under = "([x,y])=>{var e=document.elementFromPoint(x,y);var c=e&&e.closest('.card');return (e?e.textContent:'')+' @ '+(c?c.querySelector('strong').textContent+' / '+(c.querySelector('.req-main')||c.querySelectorAll('p')[0]).textContent:'')}"
     out['UA_before'] = pg.evaluate(under, pos)
     out['UA_new'] = other(pg, 'manish', 'submitLeave', L('2026-11-21', 'fever'))['ok']     # one more request comes in; its card is drawn above
     pg.clock.run_for(31000); pg.wait_for_timeout(400)
@@ -97,7 +103,7 @@ def ud(p):
     for i in range(20):
         pg.clock.run_for(500); pg.wait_for_timeout(150)
         if pg.evaluate("()=>{var b=[].slice.call(document.querySelectorAll('button')).filter(x=>x.textContent==='Take photo')[0];return b&&!b.disabled}"): break
-    pg.click('button:has-text("Take photo")')
+    pg.click('button:has-text("Take photo")'); pg.wait_for_selector('button:has-text("Use this photo")'); pg.click('button:has-text("Use this photo")')
     for i in range(30):
         pg.clock.run_for(1000); pg.wait_for_timeout(150)
         if pg.locator('button:has-text("Send again")').count(): break
@@ -125,7 +131,7 @@ def ud(p):
     for i in range(20):
         pg.clock.run_for(500); pg.wait_for_timeout(150)
         if pg.evaluate("()=>{var b=[].slice.call(document.querySelectorAll('button')).filter(x=>x.textContent==='Take photo')[0];return b&&!b.disabled}"): break
-    pg.click('button:has-text("Take photo")')
+    pg.click('button:has-text("Take photo")'); pg.wait_for_selector('button:has-text("Use this photo")'); pg.click('button:has-text("Use this photo")')
     for i in range(30):
         pg.clock.run_for(1000); pg.wait_for_timeout(150)
         if pg.locator('button:has-text("Send again")').count(): break
