@@ -375,3 +375,4 @@ LIVE 9 Dec 2026 18:30 IST (owner: speed at least 2x): measured the live server: 
 - Found, NOT changed (needs an API addition): on a Sunday the Today screen shows the weekday duty hours, and before check-out says "Duty ends at 19:00. Tap again to check out 1 h 55 min early" although Sunday duty ends at 17:00. Proposal: 'today' also returns that day's duty start / end (dutyOn), and the app uses it.
 - Tests: test/daily-2026-12-10.test.js (2 server, 2 app). 506 pass, 0 fail, 1 skipped. Playwright 320 / 390 px: Violations opens, no page wider than the phone, 0 console errors.
 - Next ideas: Sunday duty hours on Today (above, needs owner OK); prefetch Violations for the owner when idle; deploy the admin.js fix with the next server change.
+- Backup: gj-leave-src-2026-12-11-daily.zip (commit d0b118c) could NOT be uploaded to Drive this run (upload by reference refused); the commit is on GitHub main.
