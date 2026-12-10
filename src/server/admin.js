@@ -212,7 +212,8 @@
       // A request can be changed a limited number of times; after that it is cancelled and sent again.
       if (r.history.filter(function (x) { return x && x.action === 'edited'; }).length >= H.MAX_EDITS && actor.role === 'staff') H.fail('BLOCKED', 'This request has been changed ' + H.MAX_EDITS + ' times. Cancel it and send a new one.');
       var person = H.find(ctx, 'People', r.personId);
-      if (ctx.now >= Core.toMs(r.dates[0], r.kind === 'half' ? r.halfStart : person.dutyStart) && actor.role === 'staff') H.fail('FORBIDDEN', 'This leave has started. Ask Aakash or Varun.');
+      // Same moment as Cancel: the duty start of that day (Sunday hours on a Sunday, the hours in force on that date).
+      if (ctx.now >= Core.toMs(r.dates[0], r.kind === 'half' ? r.halfStart : H.dutyOn(ctx, person, r.dates[0]).start) && actor.role === 'staff') H.fail('FORBIDDEN', 'This leave has started. Ask Aakash or Varun.');
       // A recorded phone call keeps its time when Aakash or Varun corrects the entry for the same first day.
       // The notice for the first day was given when the request was first sent (or when the recorded call was made).
       // Changing the end, the reason or the kind does not make that day a late request.

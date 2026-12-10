@@ -160,7 +160,7 @@
   // ---------- API ----------
   // Answers of these calls only fill a screen. If the person has moved to another screen meanwhile, the answer is dropped.
   var READS = { today: 1, notifications: 1, approvals: 1, myMonth: 1, myLeaves: 1, myRestrictions: 1, board: 1, todayAtGJ: 1, calendar: 1, monthReport: 1, getSettings: 1,
-    restrictions: 1, incidentItems: 1, disputes: 1, devices: 1, pending: 1, staffLeaves: 1 };
+    restrictions: 1, incidentItems: 1, disputes: 1, devices: 1, pending: 1, staffLeaves: 1, violations: 1 };
   var NEVER = { then: function () { return NEVER; }, catch: function () { return NEVER; } };
   // ---------- speed: the last answers are kept on this phone (for the person signed in only) ----------
   // A screen is drawn at once from them, then from the server's fresh answer (about 1.5 s later). Nothing is ever
