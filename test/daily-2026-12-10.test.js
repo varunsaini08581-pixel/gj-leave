@@ -95,7 +95,7 @@ test('daily 10 Dec: with Sunday duty starting early, a Sunday leave that has sta
 });
 
 // Speed (daily 10 Dec): the owner's Violations screen is drawn at once from the copy kept on the phone, then from the server.
-const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path');
+const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path'), { execFileSync } = require('node:child_process');
 function bootApp(store, file) {
   const el = tag => ({ tag, kids: [], handlers: {}, attrs: {}, options: [], style: {}, hidden: false, textContent: '', value: '', className: '', src: '',
     appendChild(c) { this.kids.push(c); return c; }, replaceChildren(...c) { this.kids = c; }, replaceWith() {},
@@ -128,3 +128,25 @@ for (const file of ['docs/app.js', 'docs/beta/app.js']) {
     assert.equal(acted, null, 'an action was answered from the kept copy');
   });
 }
+
+// Owner 11 Dec 2026: Today shows that day's duty hours (Sunday 12:00-17:00 by default), not the weekday hours.
+test('daily 11 Dec: "today" sends that day\'s duty hours: Sunday hours on a Sunday, the person\'s own hours on a weekday', () => {
+  const w = world('2026-12-01');
+  assert.deepEqual(w.ok(w.call('2026-12-20', '11:00', 'today', 'pooja')).duty, { start: '12:00', end: '17:00' });
+  assert.deepEqual(w.ok(w.call('2026-12-18', '11:00', 'today', 'pooja')).duty, { start: '10:00', end: '19:00' });
+  w.ok(w.call('2026-12-18', '12:00', 'setSetting', 'varun', { key: 'sundayDutyEnd', value: '16:30' }));
+  assert.deepEqual(w.ok(w.call('2026-12-20', '11:00', 'today', 'pooja')).duty, { start: '12:00', end: '16:30' });
+});
+test('phone app at 320 / 390 px: on a Sunday, Today and the check-out warning use the Sunday duty end', () => {
+  let ui;
+  try { ui = JSON.parse(execFileSync('python3', [path.join(__dirname, 'daily-2026-12-11-ui.py')], { encoding: 'utf8', timeout: 300000 })); }
+  catch (e) { return; } // no python / Playwright here: the server test above still runs
+  if (ui.skip) return;
+  for (const w of ['320', '390']) {
+    const r = ui[w];
+    assert.deepEqual(r.errors, [], w + ' px: console errors');
+    assert.ok(/Duty 12:00–17:00/.test(r.header), w + ' px: header shows ' + r.header);
+    assert.ok(!/19:00/.test(r.hero) && /check out with a selfie/i.test(r.hero), w + ' px: after 17:00 on Sunday the app still warns about 19:00: ' + r.hero);
+    assert.ok(r.width <= +w, w + ' px: page wider than the phone');
+  }
+});

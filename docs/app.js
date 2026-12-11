@@ -354,7 +354,7 @@
       state.auto = wasAuto ? state.gen + 1 : 0;
       var t = r[0], notes = r[1].slice(-5).reverse(), ap = r[2];
       if (ap) { state.badge = ap.leaves.length + ap.outings.length + ap.devices.length + ap.absences.length + ap.shorts.length + (ap.dress || []).length; drawTabs(); }
-      var cards = [h('div', { class: 'hello' }, [h('div', {}, [h('h1', {}, 'Hello, ' + state.me.name), h('p', { class: 'sub' }, niceDate(t.date) + ' · Duty ' + state.me.dutyStart + '–' + state.me.dutyEnd)]), avatar(state.me.name, 'lg')])];
+      var cards = [h('div', { class: 'hello' }, [h('div', {}, [h('h1', {}, 'Hello, ' + state.me.name), h('p', { class: 'sub' }, niceDate(t.date) + ' · Duty ' + dutyOf(t).start + '–' + dutyOf(t).end)]), avatar(state.me.name, 'lg')])];
       var tracked = state.me.role === 'staff';
       if (!tracked && window.GJBoard) cards.push(window.GJBoard());
       if (tracked) {
@@ -406,6 +406,8 @@
       });
     }, { timeout: 3000 });
   }
+  // Today's duty hours from the server (Sunday hours on a Sunday). An older server does not send them: the person's usual hours.
+  function dutyOf(t) { var d = t && t.duty; return d && /^\d\d:\d\d$/.test(d.start) && /^\d\d:\d\d$/.test(d.end) ? d : { start: state.me.dutyStart, end: state.me.dutyEnd }; }
   // The big attendance card: what the person must do now (check in / check out), with the same rules as before.
   function heroCard(t) {
     var c = h('div', { class: 'hero' });
@@ -445,7 +447,7 @@
     if (t.checkOut) { c.appendChild(h('div', { class: 'meta' }, 'Your day is complete. See you tomorrow.')); return c; }
     if (t.outing && t.outing.status !== 'Back') { c.appendChild(h('div', { class: 'meta' }, 'You are on a going-out request. Check out after it is closed.')); return c; }
     var nowMin = (function () { var d = ist(Date.now() + (state.offset || 0)); return d.getUTCHours() * 60 + d.getUTCMinutes(); })();
-    var endMin = +state.me.dutyEnd.slice(0, 2) * 60 + +state.me.dutyEnd.slice(3), earlyBy = endMin - nowMin;
+    var dutyEnd = dutyOf(t).end, endMin = +dutyEnd.slice(0, 2) * 60 + +dutyEnd.slice(3), earlyBy = endMin - nowMin;
     // Owner, 25 Nov 2026: the check-out needs a photo too, taken in the shop like the check-in photo.
     var sendOut = function (shot) {
       return run(api('checkOut', shot), 'Checked out.').then(function (res) {
@@ -464,10 +466,10 @@
     };
     if (state.outShot && !(state.outShotFor && state.outShotFor.id === state.me.id && state.outShotFor.date === t.date)) { state.outShot = null; state.outShotFor = null; }
     if (state.outShot) c.appendChild(h('div', { class: 'warn' }, ['Your check-out photo is saved on this phone but was not sent. ', button('Send again', 'primary', function () { return sendOut(state.outShot); })]));
-    c.appendChild(h('div', { class: 'meta' }, earlyBy > 0 ? 'Duty ends at ' + state.me.dutyEnd + '. Check out with a selfie inside the shop when you leave.' : 'Check out with a selfie inside the shop, like the check-in.'));
+    c.appendChild(h('div', { class: 'meta' }, earlyBy > 0 ? 'Duty ends at ' + dutyEnd + '. Check out with a selfie inside the shop when you leave.' : 'Check out with a selfie inside the shop, like the check-in.'));
     // Before duty end this ends the day and the missing time is counted: ask once more.
     var outBtn = earlyBy > 0
-      ? confirmButton('Check out', 'outline xl', 'Duty ends at ' + state.me.dutyEnd + '. Tap again to check out ' + (earlyBy >= 60 ? Math.floor(earlyBy / 60) + ' h ' + (earlyBy % 60) + ' min' : earlyBy + ' min') + ' early', doOut)
+      ? confirmButton('Check out', 'outline xl', 'Duty ends at ' + dutyEnd + '. Tap again to check out ' + (earlyBy >= 60 ? Math.floor(earlyBy / 60) + ' h ' + (earlyBy % 60) + ' min' : earlyBy + ' min') + ' early', doOut)
       : button('Check out', 'light xl', doOut);
     c.appendChild(outBtn);
     if (earlyBy > 0) c.appendChild(h('div', { class: 'note' }, 'Check out only when you leave for the day. A wrong check-out can be taken back only by Aakash.'));

@@ -376,3 +376,8 @@ LIVE 9 Dec 2026 18:30 IST (owner: speed at least 2x): measured the live server: 
 - Tests: test/daily-2026-12-10.test.js (2 server, 2 app). 506 pass, 0 fail, 1 skipped. Playwright 320 / 390 px: Violations opens, no page wider than the phone, 0 console errors.
 - Next ideas: Sunday duty hours on Today (above, needs owner OK); prefetch Violations for the owner when idle; deploy the admin.js fix with the next server change.
 - Backup: gj-leave-src-2026-12-11-daily.zip (commit d0b118c) could NOT be uploaded to Drive this run (upload by reference refused); the commit is on GitHub main.
+
+### 11 Dec 2026 – owner: Sunday duty hours on Today
+- Owner ("कर दो ये काम… 7 बजे वाला और 5 बजे वाला"): Today must show that day's duty hours. The 'today' answer now also has duty {start, end} = the duty of that day (Sunday hours on a Sunday, the hours in force on that date). The app uses it for the "Duty …" line, "Duty ends at …" and the early check-out warning; with an older server (no duty field) it shows the person's usual hours as before. Additive field only; no rule, permission or schema change; SERVER_VERSION unchanged.
+- Tests: daily-2026-12-10.test.js (+2) and daily-2026-12-11-ui.py (Playwright 320/390 px, demo clock Sunday 20 Dec 17:20: header 12:00–17:00, no 19:00 warning; the old app showed 10:00–19:00 and "Duty ends at 19:00"). 508 pass, 0 fail, 1 skipped.
+- SERVER DEPLOY PENDING (no Chrome in this session): until apps-script/Code.js of this commit is deployed, the live app keeps showing the weekday hours on Sunday. The same deploy also brings the 11 Dec editLeave Sunday fix.

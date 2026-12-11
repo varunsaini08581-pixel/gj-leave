@@ -137,7 +137,10 @@
       var punches = mine('Punches');
       var pick = function (kind) { var p = punches.filter(function (x) { return x.kind === kind; })[0]; return p ? { at: p.at, flag: p.flag } : null; };
       var outing = mine('Outings').filter(function (o) { return o.status === 'Pending' || o.status === 'Approved' || o.status === 'Back'; })[0];
-      return { date: date, serverTime: ctx.now, hints: Att.hints(ctx, actor.id), checkIn: pick('in'), checkOut: pick('out'),
+      // Owner 11 Dec 2026: that day's duty hours (Sunday hours on a Sunday), so the app does not show the weekday hours.
+      var self = ctx.db.rows('People').filter(function (x) { return x.id === actor.id; })[0];
+      var duty = self ? Core._.dutyOn(ctx, self, date) : null;
+      return { date: date, serverTime: ctx.now, duty: duty ? { start: duty.start, end: duty.end } : null, hints: Att.hints(ctx, actor.id), checkIn: pick('in'), checkOut: pick('out'),
         outing: outing ? { id: outing.id, status: outing.status, reason: outing.reason, approvedAt: outing.approvedAt, backAt: outing.backAt, minutes: outing.minutes } : null,
         // Today's and all coming late / early requests, so one sent for another day does not vanish from sight.
         shorts: mine('ShortRequests', true).filter(function (q) { return q.status === 'Pending' || q.status === 'Approved' || (q.status === 'Rejected' && q.date === date); })
