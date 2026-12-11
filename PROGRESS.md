@@ -391,3 +391,4 @@ LIVE 9 Dec 2026 18:30 IST (owner: speed at least 2x): measured the live server: 
 - Tests: test/daily-2026-12-12.test.js (+ daily-2026-12-12-ui.py, daily-2026-12-12-out-ui.py, Playwright 320/390 px, 0 console errors, no page wider than the phone). 515 pass, 0 fail, 1 skipped.
 - Proposals (need owner OK, not done): (1) staff cannot cancel a going-out request that is still pending (no API for it); (2) a late / early request can be sent for a roster Sunday off or a shop-closed day (Aakash gets an alert for a day nobody counts); refusing it would be a new validation.
 - Next ideas: deploy the server (3 pending fixes); measure the live /exec _t from a browser.
+- Backup: gj-leave-src-2026-12-12-daily.zip (commit cf09461) could NOT be uploaded to Drive (upload by reference refused again, as on 11 Dec); the commit is on GitHub main. Live check: GitHub Pages serves cf09461, names list loads from the live server, 0 console errors.
