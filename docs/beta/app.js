@@ -404,7 +404,34 @@
         post({ action: x[0], args: x[1], clientVersion: CLIENT_VERSION, personId: state.session.personId, deviceToken: state.session.deviceToken })
           .then(function (res) { prefetching[key] = false; if (res && res.ok && state.me && state.me.id === who) keep(key, res.data); }, function () { prefetching[key] = false; });
       });
+      if (state.me && state.me.id === who && state.me.role !== 'staff') refreshUsed(who);
     }, { timeout: 3000 });
+  }
+  // Speed (Aakash / Varun): the More screens this person has opened before (their copy is on this phone) are
+  // fetched again while the phone is idle when that copy is 12 h old or more, at most 3 at a time, so the first visit
+  // of the day opens at once. A screen never opened is not fetched. Only this month's / undated screens.
+  var USED = { todayAtGJ: 1, violations: 1, disputes: 1, staffLeaves: 1, calendar: 1, monthReport: 1, getSettings: 1, devices: 1, restrictions: 1, incidentItems: 1 };
+  function usedToRefresh() {
+    var v = kept().v, out = [], thisMonth = JSON.stringify({ month: todayStr().slice(0, 7) });
+    Object.keys(v).forEach(function (key) {
+      var i = key.indexOf('|'), action = key.slice(0, i), args = key.slice(i + 1);
+      if (USED[action] && (args === '{}' || args === thisMonth) && !(Date.now() - v[key].at < 12 * 3600000)) out.push([action, JSON.parse(args), key]);
+    });
+    return out;
+  }
+  function refreshUsed(who) {
+    var list = usedToRefresh();
+    function next() {
+      var x = list.shift();
+      if (!x || !state.me || state.me.id !== who || !state.session.deviceToken) return;
+      if (prefetching[x[2]]) return next();
+      prefetching[x[2]] = true;
+      var token = state.session.deviceToken;
+      post({ action: x[0], args: x[1], clientVersion: CLIENT_VERSION, personId: state.session.personId, deviceToken: token })
+        .then(function (res) { prefetching[x[2]] = false; if (res && res.ok && state.me && state.me.id === who && state.session.deviceToken === token) keep(x[2], res.data); next(); },
+          function () { prefetching[x[2]] = false; });
+    }
+    next(); next(); next();
   }
   // Today's duty hours from the server (Sunday hours on a Sunday). An older server does not send them: the person's usual hours.
   function dutyOf(t) { var d = t && t.duty; return d && /^\d\d:\d\d$/.test(d.start) && /^\d\d:\d\d$/.test(d.end) ? d : { start: state.me.dutyStart, end: state.me.dutyEnd }; }
@@ -499,9 +526,13 @@
   function requestsArea(t) {
     var box = h('div', {}), panel = h('div', {});
     var canOut = t.checkIn && !t.checkOut;
+    // A new going-out can be asked while an earlier one only waits for Aakash's "Confirm back" (the server allows it).
+    // An older server does not send outingsBack and would hide the new request behind the earlier one: then, as before, no button.
+    var canAskOut = canOut && (!t.outing || (t.outing.status === 'Back' && Array.isArray(t.outingsBack)));
     var openKind = state.openPanel || '';
     var pend = [];
-    if (t.outing && canOut) pend.push(outingCard(t));
+    if (t.outing && canOut) pend.push(outingCard(t, t.outing));
+    if (canOut) (t.outingsBack || []).forEach(function (o) { pend.push(outingCard(t, o)); });
     t.shorts.forEach(function (q) {
       var cls = q.status === 'Approved' ? 'green' : q.status === 'Rejected' ? 'red' : 'amber';
       pend.push(h('div', { class: 'pending-row' }, [h('span', { class: 'icon-tile ' + (q.kind === 'late' ? 'amber' : 'violet') }, I(q.kind === 'late' ? 'late' : 'sunset', 20)),
@@ -516,12 +547,12 @@
       actions.forEach(function (a) { a.el.className = 'action' + (state.openPanel === a.kind ? ' open' : ''); });
       panel.replaceChildren();
       if (state.openPanel === 'short') panel.appendChild(shortCard(t));
-      if (state.openPanel === 'out' && canOut && !t.outing) panel.appendChild(outingCard(t));
+      if (state.openPanel === 'out' && canAskOut) panel.appendChild(outingCard(t, null));
     }
     var shortBtn = h('button', { type: 'button', class: 'action', onclick: function () { toggle('short'); } }, [h('span', { class: 'icon-tile amber' }, I('late', 20)), h('span', {}, 'Late or leaving early'), h('span', { class: 's' }, 'Ask before, so it counts as informed')]);
     actions.push({ kind: 'short', el: shortBtn });
     var acts = [shortBtn];
-    if (canOut && !t.outing) {
+    if (canAskOut) {
       var outBtn = h('button', { type: 'button', class: 'action', onclick: function () { toggle('out'); } }, [h('span', { class: 'icon-tile violet' }, I('out', 20)), h('span', {}, 'Going out'), h('span', { class: 's' }, 'Ask Aakash before you leave')]);
       actions.push({ kind: 'out', el: outBtn }); acts.push(outBtn);
     }
@@ -545,8 +576,7 @@
         function () { resolve({}); }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
     });
   }
-  function outingCard(t) {
-    var o = t.outing;
+  function outingCard(t, o) {
     if (!o) {
       var c = h('div', { class: 'card' }, h('h2', {}, [I('out', 18), 'Going out']));
       var reason = h('input', { placeholder: 'Reason', maxlength: 80 }), mins = h('input', { type: 'number', inputmode: 'numeric', min: 1, max: 120, placeholder: 'Expected minutes' });
