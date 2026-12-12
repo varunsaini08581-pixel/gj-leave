@@ -429,3 +429,4 @@ LIVE 9 Dec 2026 18:30 IST (owner: speed at least 2x): measured the live server: 
 - docs/beta/app.js was behind docs/app.js (missing the "Approved late / early" heading line); copied in step.
 - Tests: test/daily-2026-12-13.test.js (+ daily-2026-12-13-ui.py, Playwright 320/390 px, 0 console errors). 534 pass, 0 fail, 1 skipped.
 - Next ideas: deploy the server (approvals filter); Varun's More tab asks 'names' each time (could use the kept list); pending late / early card: "Approve at a different time" also shows after the person arrived.
+- Backup: gj-leave-src-2026-12-13-daily.zip (commit 4749933) could NOT be uploaded to Drive (upload by reference refused again); the commit is on GitHub main. Live check: GitHub Pages serves 4749933, names list loads from the live server, 0 console errors.
