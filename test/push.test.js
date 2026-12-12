@@ -113,3 +113,13 @@ test('without the new server glue everything is a quiet no-op', () => {
   assert.deepEqual(Push.flush(c), { sent: 0, people: 0 });
   assert.equal(Push.status(c, w.actor('Pooja'), { endpoint: EP('x') }).available, false);
 });
+
+test('when the push services cannot be reached at all (not allowed yet), nothing is lost: the next try sends it', () => {
+  const { ctx, w, e } = world();
+  Push.subscribe(ctx(), w.actor('Pooja'), { endpoint: EP('p') });
+  H.notify(ctx('2026-12-14', '11:05'), 'pooja', 'decision', 'A', '', '');
+  const real = e.fetchAll; e.fetchAll = () => { throw new Error('You do not have permission to call UrlFetchApp.fetchAll'); };
+  assert.equal(Push.flush(ctx('2026-12-14', '11:06')).sent, 0);
+  e.fetchAll = real;
+  assert.equal(Push.flush(ctx('2026-12-14', '11:10')).sent, 1);
+});

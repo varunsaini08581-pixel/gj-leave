@@ -4025,7 +4025,7 @@
     var all = ctx.env.props.all(), owners = Object.keys(all).filter(function (k) { return k.indexOf('push.p.') === 0; });
     if (!owners.length) return { sent: 0, people: 0 };
     var people = {}; ctx.db.rows('People').forEach(function (p) { people[p.id] = p; });
-    var plan = [];
+    var plan = [], before = {};
     locked(ctx, function () {
       if (ctx.db.reset) ctx.db.reset();
       var notes = ctx.db.rows('Notifications'), today = istDay(ctx.now);
@@ -4038,6 +4038,7 @@
         if (!fresh.length) return;
         if (s.day !== today) { s.day = today; s.count = 0; }
         if ((s.count || 0) >= (CAP[p.role] || CAP.staff)) return; // today's limit reached: the alerts wait in the app
+        before[pid] = { last: s.last, count: s.count, day: s.day };
         s.count = (s.count || 0) + 1;
         s.last = ctx.now;
         save(ctx, pid, s);
@@ -4052,7 +4053,13 @@
       return { url: x.endpoint, headers: { TTL: '43200', Urgency: 'high', Authorization: auths[origin] } };
     });
     var codes = [];
-    try { codes = ctx.env.fetchAll(requests); } catch (e) { codes = []; }
+    try { codes = ctx.env.fetchAll(requests); }
+    catch (e) {
+      // Not sent at all (e.g. the owner has not allowed "connect to an external service" yet): the alerts stay waiting for the next try.
+      try { if (typeof console !== 'undefined' && console.warn) console.warn('GJ Leave push not sent: ' + (e && e.message)); } catch (x) { /* no log */ }
+      locked(ctx, function () { Object.keys(before).forEach(function (pid) { var s = state(ctx, pid); s.last = before[pid].last; s.count = before[pid].count; s.day = before[pid].day; save(ctx, pid, s); }); });
+      return { sent: 0, people: 0, failed: true };
+    }
     // A phone that is gone (uninstalled, permission removed, new key): its registration is removed.
     var gone = [];
     plan.forEach(function (x, i) { var c = codes[i]; if (c === 404 || c === 410 || c === 403) gone.push(x); });
