@@ -2164,6 +2164,53 @@
     });
   }
   function niceDay(d) { return d.slice(8) + '-' + d.slice(5, 7); }
+  /**
+   * Owner 12 Dec 2026: Aakash or Varun can change the time of someone's late / early request
+   * (waiting or approved), for example when it was approved for the wrong time. Setting the time is
+   * their decision, so a waiting request is approved at the new time. The person is told.
+   * The same checks as a new request apply; a longer time away is also checked against the clash rule
+   * and (for Aakash) the restricted windows, as an approval is.
+   */
+  function changeShort(ctx, actor, id, time, reason) {
+    return ctx.env.withLock(function () {
+      boss(actor);
+      var q = H.find(ctx, 'ShortRequests', id);
+      if (!q || (q.status !== 'Pending' && q.status !== 'Approved')) H.fail('NOT_FOUND', 'This request cannot be changed.');
+      if (q.personId === actor.id) H.fail('FORBIDDEN', 'Nobody changes his own request this way. Send a new request.');
+      if (!Cal.isTime(time)) H.fail('BLOCKED', 'Enter the exact time.');
+      if (time === q.time) H.fail('BLOCKED', 'That is already the time.');
+      H.assertOpen(ctx, q.date);
+      var today = H.today(ctx);
+      if (q.date < today || ctx.db.rows('DayMinutes').some(function (m) { return m.shortId === id; }) ||
+          (q.date === today && punchesToday(ctx, q.personId, q.date, q.kind === 'late' ? 'in' : 'out').length)) {
+        H.fail('BLOCKED', q.kind === 'late' ? 'The person has already checked in. Correct the day instead.' : 'The person has already checked out. Correct the day instead.');
+      }
+      var person = H.find(ctx, 'People', q.personId);
+      var day = expectedDay(ctx, person, q.date), t = hhmmToMin(time);
+      var minutes = q.kind === 'late' ? t - day.start : day.end - t;
+      if (minutes <= 0) H.fail('BLOCKED', q.kind === 'late' ? 'That time is not after the duty start.' : 'That time is not before the duty end.');
+      if (minutes > Minutes.DEFAULTS.halfDayAfterMinutes) H.fail('BLOCKED', 'More than 2 hours is a half day. Enter it as a half-day leave.');
+      if (q.date === today) {
+        if (q.kind === 'late' && nowMin(ctx) >= t) H.fail('BLOCKED', 'That time has passed.');
+        if (q.kind === 'early' && nowMin(ctx) > t) H.fail('BLOCKED', 'That time has passed.');
+      }
+      var oldMinutes = q.kind === 'late' ? hhmmToMin(q.time) - day.start : day.end - hhmmToMin(q.time);
+      if (minutes > oldMinutes || q.status === 'Pending') {
+        checkClashToday(ctx, person, q.date, id);
+        if (actor.role !== 'owner') H.assertNotInWindow(ctx, person, q.date, q.kind === 'late' ? day.start : t, q.kind === 'late' ? t : day.end);
+      }
+      var why = String(reason || '').trim();
+      var note = 'Time changed from ' + q.time + ' to ' + time + ' by ' + actor.name + (why ? ': ' + why : '');
+      var patch = { time: time, note: (q.note ? q.note + ' | ' : '') + note, decisionReason: note };
+      if (q.status === 'Pending') { patch.status = 'Approved'; patch.decidedAt = ctx.now; patch.decidedBy = actor.id; }
+      ctx.db.update('ShortRequests', id, patch);
+      recountDay(ctx, q.personId, q.date);
+      H.audit(ctx, actor.id, 'short.change', id, { from: q.time, to: time, reason: why });
+      H.notify(ctx, q.personId, 'decision', (q.kind === 'late' ? 'Late arrival' : 'Early leaving') + ': time changed to ' + time,
+        niceDay(q.date) + ', ' + q.time + ' \u2192 ' + time + ' (' + actor.name + (why ? ': ' + why : '') + ')', id);
+      return { id: id, status: 'Approved', time: time, minutes: minutes };
+    });
+  }
 
   function activeShort(ctx, personId, date, kind) {
     return ctx.db.rows('ShortRequests').filter(function (q) { return q.personId === personId && q.date === date && q.kind === kind && (q.status === 'Pending' || q.status === 'Approved'); })[0];
@@ -2893,7 +2940,7 @@
   }
 
   var api = { requestShort: requestShort, decideShort: decideShort, checkIn: checkIn, checkOut: checkOut, goingOut: goingOut, decideOuting: decideOuting,
-    imBack: imBack, confirmBack: confirmBack, _setDressCheck: function (on) { DRESS_CHECK_ON = !!on; }, _dressCheckOn: function () { return DRESS_CHECK_ON; }, manualCheckOut: manualCheckOut, inShopNow: inShopNow, sendHomeEarly: sendHomeEarly, undoCheckOut: undoCheckOut, undoCheckIn: undoCheckIn, cancelShort: cancelShort, keepAbsent: keepAbsent, expectedDay: expectedDay, uncovered: uncovered, decideDress: decideDress, manualCheckIn: manualCheckIn, effectOf: effectOf, hints: hints, dressIssues: dressIssues, remindBack: remindBack, myMonth: myMonth, liveMonth: liveMonth, endOfDay: endOfDay, excuseAbsence: excuseAbsence,
+    imBack: imBack, confirmBack: confirmBack, _setDressCheck: function (on) { DRESS_CHECK_ON = !!on; }, _dressCheckOn: function () { return DRESS_CHECK_ON; }, manualCheckOut: manualCheckOut, inShopNow: inShopNow, sendHomeEarly: sendHomeEarly, undoCheckOut: undoCheckOut, undoCheckIn: undoCheckIn, cancelShort: cancelShort, changeShort: changeShort, keepAbsent: keepAbsent, expectedDay: expectedDay, uncovered: uncovered, decideDress: decideDress, manualCheckIn: manualCheckIn, effectOf: effectOf, hints: hints, dressIssues: dressIssues, remindBack: remindBack, myMonth: myMonth, liveMonth: liveMonth, endOfDay: endOfDay, excuseAbsence: excuseAbsence,
     syncViolations: syncViolations };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GJAttendance = api;
@@ -4295,7 +4342,7 @@
   var Push = (typeof require !== 'undefined') ? require('./push.js') : root.GJPush;
 
   var MIN_CLIENT_VERSION = 1; // version gate: an old cached app must update before it can do anything
-  var SERVER_VERSION = 12;    // goes up with every server release; the phone shows it under More
+  var SERVER_VERSION = 13;    // goes up with every server release; the phone shows it under More
   var Schema = (typeof require !== 'undefined') ? require('./schema.js') : root.GJSchema;
   var Leave = (typeof require !== 'undefined') ? require('../rules/leave.js') : root.GJLeave;
 
@@ -4392,6 +4439,7 @@
     sendHomeEarly: function (ctx, actor, a) { return Att.sendHomeEarly(ctx, actor, { personIds: a.personIds, reason: a.reason }); },
     undoCheckOut: function (ctx, actor, a) { return Att.undoCheckOut(ctx, actor, a); },
     cancelShort: function (ctx, actor, a) { return Att.cancelShort(ctx, actor, a.id); },
+    changeShort: function (ctx, actor, a) { return Att.changeShort(ctx, actor, a.id, a.time, a.reason); },
     keepAbsent: function (ctx, actor, a) { return Att.keepAbsent(ctx, actor, a.id); },
     checkOut: function (ctx, actor, a) { return Att.checkOut(ctx, actor, { lat: a.lat, lng: a.lng, accuracy: a.accuracy, photoId: a.photoId }); },
     goingOut: function (ctx, actor, a) { return Att.goingOut(ctx, actor, a); },
@@ -4450,6 +4498,9 @@
         }),
         shorts: ctx.db.rows('ShortRequests').filter(function (q) { return q.status === 'Pending'; })
           .map(function (q) { return { id: q.id, name: names[q.personId], kind: q.kind, date: q.date, time: q.time, submittedAt: q.submittedAt }; }),
+        // Owner 12 Dec 2026: approved late / early requests from today on, so a wrong time can be changed.
+        shortsAhead: ctx.db.rows('ShortRequests').filter(function (q) { return q.status === 'Approved' && q.date >= Core._.today(ctx) && q.personId !== actor.id; })
+          .map(function (q) { return { id: q.id, name: names[q.personId], kind: q.kind, date: q.date, time: q.time }; }),
         // Owner 30 Nov 2026: automatic dress check off; old flags are no longer shown for a decision.
         dress: (Att._dressCheckOn && Att._dressCheckOn() ? ctx.db.rows('Punches') : []).filter(function (x) { return x.dress && !x.dressDecision && Att.dressIssues(x.dress).length; })
           .map(function (x) { return { id: x.id, name: names[x.personId], date: x.date, issues: Att.dressIssues(x.dress), belt: x.dress.belt, photoId: x.photoId }; }),

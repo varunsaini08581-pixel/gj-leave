@@ -558,6 +558,16 @@
     other.forEach(function (x) { wrap.appendChild(h('div', { class: 'warn', style: 'margin:-4px 0 12px' }, x)); });
     return wrap;
   }
+  /** Aakash / Varun: change the time of a late / early request. The person gets a notification. */
+  function shortTimeFix(q, label) {
+    var at = h('input', { type: 'time', value: q.time }), why = h('input', { type: 'text', placeholder: 'Reason (optional)', maxlength: '200' });
+    return h('details', { class: 'more-info' }, [h('summary', {}, label),
+      h('label', {}, q.kind === 'late' ? 'New arrival time' : 'New leaving time'), at, h('label', {}, 'Reason'), why,
+      h('div', { class: 'btns' }, button('Save new time', 'good', function () {
+        if (!at.value) { toast('Enter the time.'); return; }
+        return run(api('changeShort', { id: q.id, time: at.value, reason: why.value }), 'Time changed to ' + at.value + '. ' + q.name + ' is notified.').then(VIEWS.approve);
+      }))]);
+  }
   // Late / early and going out: two buttons; the form opens only when the person needs it. Open requests stay in sight.
   function requestsArea(t) {
     var box = h('div', {}), panel = h('div', {});
@@ -860,7 +870,15 @@
       a.shorts.forEach(function (q) {
         cards.push(h('div', { class: 'card' }, [head(q.name, q.kind === 'late' ? 'Coming late' : 'Leaving early', h('span', { class: 'chip amber' }, 'Pending')),
           h('div', { class: 'req-main' }, h('strong', {}, niceDate(q.date) + ' · ' + (q.kind === 'late' ? 'arriving at ' : 'leaving at ') + q.time)),
-          decide('Approve', function () { return run(api('decideShort', { id: q.id, approve: true }), 'Approved.'); }, function (w) { return run(api('decideShort', { id: q.id, approve: false, reason: w }), 'Rejected.'); })]));
+          decide('Approve', function () { return run(api('decideShort', { id: q.id, approve: true }), 'Approved.'); }, function (w) { return run(api('decideShort', { id: q.id, approve: false, reason: w }), 'Rejected.'); }),
+          shortTimeFix(q, 'Approve at a different time')]));
+      });
+      // Owner 12 Dec 2026: an approved late / early time can be corrected (approved for the wrong time).
+      if ((a.shortsAhead || []).length) cards.push(h('h2', { class: 'section-title' }, 'Approved late / early: change a time'));
+      (a.shortsAhead || []).forEach(function (q) {
+        cards.push(h('div', { class: 'card' }, [head(q.name, q.kind === 'late' ? 'Coming late' : 'Leaving early', h('span', { class: 'chip green' }, 'Approved')),
+          h('div', { class: 'req-main' }, h('strong', {}, niceDate(q.date) + ' · ' + (q.kind === 'late' ? 'arriving at ' : 'leaving at ') + q.time)),
+          shortTimeFix(q, 'Change the time')]));
       });
       a.outings.forEach(function (o) {
         if (o.status === 'Pending') cards.push(h('div', { class: 'card' }, [head(o.name, 'Going out', h('span', { class: 'chip amber' }, 'Pending')),
