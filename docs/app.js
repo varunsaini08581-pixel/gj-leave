@@ -384,6 +384,10 @@
   VIEWS.home = function () {
     // wasAuto: this call is the automatic refresh. seq: an answer that arrives after a newer call was made is dropped.
     var wasAuto = !!state.autoCall, seq = state.seq = (state.seq || 0) + 1; state.autoCall = false;
+    // Speed (13 Dec 2026): the shop board (Aakash / Varun) is asked in the same server request as Today, not one
+    // round trip after it. The board card picks this answer up (same sign-in, at most 8 s old), as at sign-in.
+    var bk = keyOf('board');
+    if (state.me.role !== 'staff' && window.GJBoard && !(state.cachePass && state.cachePass === state.gen) && !(PRE[bk] && Date.now() - PRE[bk].at < 8000)) sendEarly('board');
     Promise.all([api('today'), api('notifications'), state.me.role !== 'staff' ? api('approvals') : null]).then(function (r) {
       if (seq !== state.seq) return;
       state.auto = wasAuto ? state.gen + 1 : 0;

@@ -4535,6 +4535,17 @@
     approvals: function (ctx, actor) {
       if (actor.role === 'staff') throw err('FORBIDDEN', 'Only Aakash or Varun.');
       var names = nameMap(ctx);
+      // The same test as changeShort: counted for the day already, or the check-in / check-out it is about exists.
+      // Read only when an approved request of today is there (a later day cannot have happened yet).
+      var shortUsed = null, punched = null;
+      var shortHappened = function (q) {
+        if (q.date !== Core._.today(ctx)) return false;
+        if (!shortUsed) {
+          shortUsed = {}; ctx.db.rows('DayMinutes').forEach(function (m) { if (m.shortId) shortUsed[m.shortId] = 1; });
+          punched = {}; ctx.db.rows('Punches').forEach(function (p) { punched[p.personId + '|' + p.date + '|' + p.kind] = 1; });
+        }
+        return !!(shortUsed[q.id] || punched[q.personId + '|' + q.date + '|' + (q.kind === 'late' ? 'in' : 'out')]);
+      };
       var out = {
         leaves: ctx.db.rows('LeaveRequests').filter(function (r) {
           if (!/^(Pending|Special)/.test(r.status)) return false;
@@ -4553,7 +4564,8 @@
         shorts: ctx.db.rows('ShortRequests').filter(function (q) { return q.status === 'Pending'; })
           .map(function (q) { return { id: q.id, name: names[q.personId], kind: q.kind, date: q.date, time: q.time, submittedAt: q.submittedAt }; }),
         // Owner 12 Dec 2026: approved late / early requests from today on, so a wrong time can be changed.
-        shortsAhead: ctx.db.rows('ShortRequests').filter(function (q) { return q.status === 'Approved' && q.date >= Core._.today(ctx) && q.personId !== actor.id; })
+        // 13 Dec 2026: only those 'changeShort' can still change (the person has not yet arrived / left for it).
+        shortsAhead: ctx.db.rows('ShortRequests').filter(function (q) { return q.status === 'Approved' && q.date >= Core._.today(ctx) && q.personId !== actor.id && !shortHappened(q); })
           .map(function (q) { return { id: q.id, name: names[q.personId], kind: q.kind, date: q.date, time: q.time }; }),
         // Owner 30 Nov 2026: automatic dress check off; old flags are no longer shown for a decision.
         dress: (Att._dressCheckOn && Att._dressCheckOn() ? ctx.db.rows('Punches') : []).filter(function (x) { return x.dress && !x.dressDecision && Att.dressIssues(x.dress).length; })
