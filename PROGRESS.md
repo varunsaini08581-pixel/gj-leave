@@ -410,3 +410,7 @@ LIVE 9 Dec 2026 18:30 IST (owner: speed at least 2x): measured the live server: 
 - Staff: open the app and tap "Turn on notifications" in the popup. On iPhone, Add to Home Screen first.
 - 10:55 the owner gave Allow; authorizePush ran without errors. 11:01 Varun's Android phone registered (FCM). As of 11:08 no push has gone out yet, because no new alert for him has been created since.
 - Executions 10:57–11:00: a single call takes about 0.5–1.3 s. Bursts still show up to 7 parallel doPost calls (11:00:06), so some reads are not batched yet (probably the idle prefetch). Look at this in the daily speed slot.
+
+## 12 Dec 2026 ~13:00 IST — change the time of a late / early request
+- Pooja's early leaving today: by mistake it was approved for 17:00. I changed it to 17:30 directly in the Sheet (ShortRequests row 7, with a note). Pooja was not notified by the app for this one change.
+- New feature (server version 11, SERVER_VERSION 13, commit 8bd1df2): action `changeShort` for Aakash / Varun. On a waiting request, "Approve at a different time" sets the new time and approves it. Approved requests from today onward now show in Approvals under "Approved late / early: change a time", each with "Change the time". The same checks as a new request apply (time must be before the duty end / after the duty start, at most 2 hours, not in the past, the person has not already left or arrived). A longer time away also goes through the clash check. The person gets a notification. Tests: test/change-short.test.js; full suite 529 pass.
