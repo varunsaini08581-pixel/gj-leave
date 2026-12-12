@@ -402,3 +402,9 @@ LIVE 9 Dec 2026 18:30 IST (owner: speed at least 2x): measured the live server: 
 - SPEED: live Executions showed every server call takes 0.6-1.5 s of Apps Script start-up and 2.7-5.5 s when 4 run at once (Today asked for 3-4 things in parallel). New 'batch' action: reads asked at the same moment go as ONE request (one start-up, the Sheet read once); each answer is exactly what the single call answers (test/batch.test.js). Older server: falls back to one by one.
 - UI: Apply no longer shows a red "Choose a reason. Write the reason." before the person reached those fields (grey hint instead; the same check still blocks sending); progress card on Today no longer wraps at 360 px; More: role chip next to the name; board "Out / not in" -> "Not in".
 - SERVER_VERSION 12. Tests: 525 pass, 0 fail (push.test.js 8, batch.test.js 2; harnesses of daily-2026-12-09 and round 16/18 understand 'batch').
+
+## 12 Dec 2026 ~10:50 IST — notifications live
+- Server version 9 (7c4b508) deployed 10:41; version 10 (2660329) deployed 10:46. `batch` and `pushKey` are known to the live server.
+- 2660329: if every push send fails (for example, permission not granted yet), the alerts stay waiting and go out on the next run. Nothing is lost.
+- Pending: the owner has to click Allow for "Connect to an external service" (authorizePush in the editor). After that, run authorizePush; the log should say "Notifications are allowed."
+- Staff: open the app and tap "Turn on notifications" in the popup. On iPhone, Add to Home Screen first.
