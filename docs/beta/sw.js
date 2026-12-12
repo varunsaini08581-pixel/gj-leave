@@ -1,6 +1,9 @@
-/* GJ Leave & Attendance - offline message only. Nothing of the app is kept here: every file always comes
-   fresh from the network, so an old copy can never be served. When there is no network at all, the phone
-   shows this short page instead of the browser's own error page. */
+/* GJ Leave & Attendance - service worker.
+   1. Offline message only: nothing of the app is kept here. Every file always comes fresh from the network, so an
+      old copy can never be served. When there is no network at all, the phone shows a short page instead of the
+      browser's own error page.
+   2. Phone notifications (owner, 12 Dec 2026): a push carries no text. On a push this worker asks the server for
+      the person's newest alerts and shows them. Tapping the notification opens the app. */
 self.addEventListener('install', function () { self.skipWaiting(); });
 self.addEventListener('activate', function (e) { e.waitUntil(self.clients.claim()); });
 self.addEventListener('fetch', function (e) {
@@ -12,4 +15,54 @@ self.addEventListener('fetch', function (e) {
       '<p>If the app stays down: call Aakash, or message him directly.</p><p><a href="./" style="display:inline-block;padding:14px 18px;border-radius:12px;background:#2563eb;color:#fff;font-weight:700;text-decoration:none">Try again</a></p></body>',
       { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
   }));
+});
+
+// ---------- notifications ----------
+var BOX = 'gj-push';
+function readJson(key) {
+  return caches.open(BOX).then(function (c) { return c.match(key); }).then(function (r) { return r ? r.json() : null; }).catch(function () { return null; });
+}
+function writeJson(key, value) {
+  return caches.open(BOX).then(function (c) { return c.put(key, new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } })); }).catch(function () {});
+}
+var ICON = 'icon-192.png', BADGE = 'badge-96.png';
+function generic() {
+  return self.registration.showNotification('GJ Leave & Attendance', { body: 'You have a new update. Tap to open the app.', icon: ICON, badge: BADGE, tag: 'gj-leave', renotify: true });
+}
+function showLatest() {
+  return readJson('/session').then(function (s) {
+    if (!s || !s.api || !s.personId || !s.deviceToken) return generic();
+    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, t = setTimeout(function () { if (ctl) ctl.abort(); }, 20000);
+    return fetch(s.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctl ? ctl.signal : undefined,
+      body: JSON.stringify({ action: 'notifications', args: {}, clientVersion: s.v || 1, personId: s.personId, deviceToken: s.deviceToken }) })
+      .then(function (r) { clearTimeout(t); return r.json(); })
+      .then(function (res) {
+        if (!res || !res.ok || !Array.isArray(res.data)) return generic();
+        return readJson('/last').then(function (last) {
+          var seen = last && last.at || 0;
+          var fresh = res.data.filter(function (n) { return !n.readAt && Number(n.createdAt) > seen; }).sort(function (a, b) { return b.createdAt - a.createdAt; });
+          if (!fresh.length) return generic();
+          var n = fresh[0], more = fresh.length - 1;
+          var body = String(n.body || '').slice(0, 180) + (more ? (n.body ? '\n' : '') + '+ ' + more + ' more update' + (more > 1 ? 's' : '') + ' in the app' : '');
+          return writeJson('/last', { at: Number(n.createdAt) }).then(function () {
+            return self.registration.showNotification(n.title || 'GJ Leave & Attendance', { body: body, icon: ICON, badge: BADGE, tag: 'gj-leave', renotify: true, timestamp: Number(n.createdAt) || Date.now(), data: { at: n.createdAt } });
+          });
+        });
+      })
+      .catch(function () { clearTimeout(t); return generic(); });
+  });
+}
+self.addEventListener('push', function (e) { e.waitUntil(showLatest()); });
+self.addEventListener('notificationclick', function (e) {
+  e.notification.close();
+  var scope = self.registration.scope;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+    for (var i = 0; i < list.length; i++) if (list[i].url.indexOf(scope) === 0 && list[i].focus) { try { list[i].navigate && list[i].postMessage({ gj: 'refresh' }); } catch (x) { /* fine */ } return list[i].focus(); }
+    return self.clients.openWindow(scope);
+  }));
+});
+// The page tells the worker who is signed in (or that nobody is any more).
+self.addEventListener('message', function (e) {
+  var m = e.data || {};
+  if (m.gj === 'session') e.waitUntil(m.session ? writeJson('/session', m.session) : caches.open(BOX).then(function (c) { return Promise.all([c.delete('/session'), c.delete('/last')]); }));
 });

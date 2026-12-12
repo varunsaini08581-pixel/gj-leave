@@ -16,7 +16,14 @@ function bootApp(store, reply, file) {
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     location: { search: '', origin: 'https://x.github.io', pathname: '/gj-leave/', href: 'https://x.github.io/gj-leave/', reload() {}, replace() {} },
     navigator: { userAgent: 'test' }, scrollTo() {},
-    fetch: (url, o) => { const b = JSON.parse(o.body); sent.push(b.action); return Promise.resolve({ json: () => Promise.resolve(reply(b)) }); } };
+    fetch: (url, o) => {
+      const b = JSON.parse(o.body);
+      // Since 12 Dec 2026 reads asked together travel as one 'batch' request: its calls are logged and answered one by one.
+      if (b.action === 'batch') {
+        const answers = b.args.calls.map(c => { sent.push(c.action); return reply(Object.assign({}, b, c)); });
+        return Promise.all(answers).then(list => ({ json: () => Promise.resolve({ ok: true, data: list }) }));
+      }
+      sent.push(b.action); return Promise.resolve({ json: () => Promise.resolve(reply(b)) }); } };
   sandbox.window = sandbox;
   sandbox.GJ_CONFIG = { API_URL: 'https://server.example/exec', CLIENT_VERSION: 1 };
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), sandbox);

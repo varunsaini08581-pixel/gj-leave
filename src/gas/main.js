@@ -91,6 +91,28 @@ function gjEnv_() {
     savePhoto: function (name, data) { return gjTime_('drive', function () { return gjSavePhoto_(name, data); }); },
     readPhoto: function (id) { return gjReadPhoto_(id); },
     removePhoto: function (id) { DriveApp.getFileById(id).setTrashed(true); },
+    // Phone notifications (Web Push): keys and registrations live in Script Properties; pushes go only to the browser push services.
+    props: {
+      get: function (k) { return PropertiesService.getScriptProperties().getProperty(k); },
+      set: function (k, v) { PropertiesService.getScriptProperties().setProperty(k, v); },
+      del: function (k) { PropertiesService.getScriptProperties().deleteProperty(k); },
+      all: function () { return PropertiesService.getScriptProperties().getProperties(); }
+    },
+    fetchAll: function (list) {
+      return gjTime_('push', function () {
+        return UrlFetchApp.fetchAll(list.map(function (r) { return { url: r.url, method: 'post', headers: r.headers, payload: '', muteHttpExceptions: true, followRedirects: false }; }))
+          .map(function (res) { return res.getResponseCode(); });
+      });
+    },
+    sha256Bytes: function (bytes) {
+      return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes.map(function (b) { return b > 127 ? b - 256 : b; })).map(function (b) { return (b + 256) % 256; });
+    },
+    randomBytes: function () {
+      var hex = Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid(), out = [];
+      hex = hex.replace(/-/g, '');
+      for (var i = 0; i + 1 < hex.length && out.length < 40; i += 2) out.push(parseInt(hex.substr(i, 2), 16) ^ Math.floor(Math.random() * 256));
+      return out;
+    },
     withLock: function (fn) {
       if (gjLockDepth_ > 0) return fn(); // already inside the lock in this run
       var lock = LockService.getScriptLock();
@@ -178,6 +200,7 @@ function authorizeAll() {
   MailApp.getRemainingDailyQuota();
   DriveApp.getRootFolder().getName();
   ScriptApp.getProjectTriggers();
+  UrlFetchApp.getRequest('https://fcm.googleapis.com/'); // phone notifications (12 Dec 2026)
   return 'Authorized.';
 }
 
@@ -195,7 +218,13 @@ function gjJob_(name) {
   try { return GJJobs.run(ctx, name, gjMailer_()); }
   finally { ctx.db.flush(); } // whatever the job managed to do is saved, also when it stopped half-way
 }
-function jobEmails() { return gjJob_('emails'); }
+function jobEmails() {
+  var r = gjJob_('emails');
+  try { GJPush.flush(gjCtx_()); } catch (e) { console.warn('GJ Leave push: ' + (e && e.message)); } // phone notifications the app did not send yet (also those of the timed jobs)
+  return r;
+}
+/** Run once from the editor after the notifications update: Google asks the owner to allow "connect to an external service" (the push services). */
+function authorizePush() { UrlFetchApp.getRequest('https://fcm.googleapis.com/'); return 'Notifications are allowed.'; }
 function jobHourly() { return gjJob_('hourly'); }
 function jobEvening() { return gjJob_('evening'); }
 function jobEndOfDay() { return gjJob_('endOfDay'); }

@@ -11,7 +11,7 @@ srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '--bind'
 time.sleep(1.2)
 # Every server call answers after `ms` (per action, default 1600), like the real Apps Script round trip. The log has [action, sent, answered].
 SLOW = """(cfg)=>{window.__log=[];var o=GJMock.handle;GJMock.handle=function(b){var t0=performance.now(),r;try{r=o(b)}catch(e){r=Promise.reject(e)}
-  var ms=(cfg[b.action]!=null?cfg[b.action]:cfg['*']);return new Promise(function(ok,no){setTimeout(function(){window.__log.push([b.action,Math.round(t0),Math.round(performance.now())]);Promise.resolve(r).then(ok,no)},ms)})}}"""
+  var ms=(cfg[b.action]!=null?cfg[b.action]:cfg['*']);return new Promise(function(ok,no){setTimeout(function(){(b.action==='batch'?b.args.calls.map(function(c){return c.action}):[b.action]).forEach(function(a){window.__log.push([a,Math.round(t0),Math.round(performance.now())])});Promise.resolve(r).then(ok,no)},ms)})}}"""
 out = {}
 def page(p, w=390):
     b = p.chromium.launch(); ctx = b.new_context(viewport={'width': w, 'height': 740})

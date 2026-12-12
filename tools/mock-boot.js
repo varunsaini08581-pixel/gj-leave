@@ -19,7 +19,12 @@
     randomId: function () { return 'd' + (++n) + Math.random().toString(36).slice(2, 10); },
     withLock: function (fn) { return fn(); },
     savePhoto: function (name, data) { var id = 'p' + (++n); photos[id] = data; return id; },
-    readPhoto: function (id) { return photos[id]; }
+    readPhoto: function (id) { return photos[id]; },
+    // Demo: notifications can be switched on (a real browser registration); nothing is ever sent.
+    props: (function () { var m = {}; return { get: function (k) { return m[k] || null; }, set: function (k, v) { m[k] = v; }, del: function (k) { delete m[k]; }, all: function () { return Object.assign({}, m); } }; })(),
+    fetchAll: function (list) { return list.map(function () { return 201; }); },
+    sha256Bytes: function (b) { return b.slice(0, 32).concat(new Array(Math.max(0, 32 - b.length)).fill(0)); },
+    randomBytes: function () { var a = []; for (var i = 0; i < 40; i++) a.push(Math.floor(Math.random() * 256)); return a; }
   };
   [['Neha', 'Sales', 'staff', '09:30', '18:30', [3, 4]], ['Vikas', 'Sales', 'staff', '11:00', '20:00', [1, 2]], ['Harsh', 'Sales', 'staff', '10:30', '19:30', [1, 2]],
     ['Raunak', 'Repairing', 'staff', '10:30', '19:30', [1, 2]], ['Manish', 'Repairing', 'staff', '09:30', '18:30', [3, 4]], ['Muskan', 'Testing', 'staff', '10:45', '19:45', []],

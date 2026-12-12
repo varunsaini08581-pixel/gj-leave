@@ -113,5 +113,5 @@ test('levels: thresholds and next level', () => {
 test('the API serves progress as a read-only action', () => {
   const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/server/api.js'), 'utf8');
   assert.match(src, /progress: function \(ctx, actor\) \{ return Progress\.progress\(ctx, actor\); \}/);
-  assert.match(src, /notifications: 1, progress: 1 \}/);
+  assert.match(src, /notifications: 1, progress: 1[,}]/);
 });

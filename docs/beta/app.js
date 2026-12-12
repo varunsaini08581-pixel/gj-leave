@@ -139,7 +139,7 @@
     keepToken(state.session.personId, state.session.deviceToken);
     // roleHint: only decides which screens are asked for at the same time as "me" at the next sign-in (never shown, never trusted).
     var hint = state.me && state.me.role ? state.me.role : state.session.roleHint;
-    return done.then(function () { saveSession({ personId: state.session.personId, roleHint: hint }); state.me = null; forgetAll(); },
+    return done.then(function () { saveSession({ personId: state.session.personId, roleHint: hint }); state.me = null; forgetAll(); if (window.GJPushUI) window.GJPushUI.signedOut(); },
       function (e) { if (e && e.code === 'AUTH') { saveSession({ personId: state.session.personId, roleHint: hint }); state.me = null; return; } toast('Not signed out: no connection. Try again when the phone is online.'); throw e; });
   }
   function saveSession(s) { state.session = s; try { localStorage.setItem(DEMO ? 'gjleave.demo' : 'gjleave.session', JSON.stringify(s)); } catch (e) { /* stays in memory */ } }
@@ -204,7 +204,37 @@
     if (!b || /\bback\b/.test(b.className || '')) return;
     ev.preventDefault(); ev.stopPropagation(); toast('Updating\u2026 one moment.');
   }, true);
+  // Speed (12 Dec 2026): reads asked in the same moment (Today asks for 3 or 4 things at once) go to the server as ONE
+  // request. Each request costs about a second of Google's own start-up time; several at once also slowed each other down.
+  // With a server that does not know "batch" yet, they are simply sent one by one again.
+  var BATCH = { me: 1, today: 1, notifications: 1, approvals: 1, myMonth: 1, myLeaves: 1, myRestrictions: 1, board: 1, todayAtGJ: 1, calendar: 1, monthReport: 1,
+    getSettings: 1, restrictions: 1, incidentItems: 1, disputes: 1, devices: 1, pending: 1, staffLeaves: 1, progress: 1, violations: 1, inShopNow: 1 };
+  var queue = [], queueTimer = null, batchOff = false;
   function post(body) {
+    if (batchOff || !BATCH[body.action]) return postNow(body);
+    return new Promise(function (ok, fail) {
+      queue.push({ body: body, ok: ok, fail: fail });
+      if (!queueTimer) queueTimer = setTimeout(sendQueue, 0);
+    });
+  }
+  function sendQueue() {
+    var all = queue; queue = []; queueTimer = null;
+    var groups = {};
+    all.forEach(function (q) { var k = q.body.personId + '|' + q.body.deviceToken; (groups[k] = groups[k] || []).push(q); });
+    Object.keys(groups).forEach(function (k) {
+      var list = groups[k];
+      if (list.length === 1) { postNow(list[0].body).then(list[0].ok, list[0].fail); return; }
+      var b0 = list[0].body;
+      postNow({ action: 'batch', args: { calls: list.map(function (q) { return { action: q.body.action, args: q.body.args }; }) }, clientVersion: b0.clientVersion, personId: b0.personId, deviceToken: b0.deviceToken })
+        .then(function (res) {
+          if (res && res.ok && Array.isArray(res.data) && res.data.length === list.length) { list.forEach(function (q, i) { q.ok(res.data[i]); }); return; }
+          // An older server (or an answer that is not a list): one by one.
+          if (res && (res.code === 'UNKNOWN' || res.ok)) { batchOff = true; list.forEach(function (q) { postNow(q.body).then(q.ok, q.fail); }); return; }
+          list.forEach(function (q) { q.ok(res); }); // AUTH, UPDATE, a server fault: every caller gets the same answer
+        }, function (e) { list.forEach(function (q) { q.fail(e); }); });
+    });
+  }
+  function postNow(body) {
     if (DEMO) return Promise.resolve().then(function () { return window.GJMock.handle(body); }).then(null, function () { var e = new Error('No connection, or the server took too long. Please try again.'); e.code = 'NET'; throw e; });
     var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 45000);
@@ -220,6 +250,8 @@
     var p = post(bodyOf(action, args)); p.then(null, function () { /* the screen asks again */ });
     PRE[keyOf(action, args)] = { p: p, at: Date.now(), who: state.session.personId, token: state.session.deviceToken };
   }
+  // Calls that change nothing another screen shows (and cause no alert).
+  var QUIET = { photo: 1, previewLeave: 1, effect: 1, names: 1, login: 1, signOut: 1, pushKey: 1, pushSubscribe: 1, pushUnsubscribe: 1, pushStatus: 1, pushFlush: 1 };
   function api(action, args) {
     var body = bodyOf(action, args);
     var gen = state.gen, read = READS[action] === 1;
@@ -229,11 +261,14 @@
       return hit && Date.now() - hit.at < KEEP_MS ? Promise.resolve(JSON.parse(JSON.stringify(hit.d))) : NEVER;
     }
     var pre = read ? PRE[keyOf(action, args)] : null;
-    if (read) delete PRE[keyOf(action, args)]; else if (!KEEP[action] && action !== 'photo') PRE = {}; // any action may change what a read answers
+    var quiet = QUIET[action] === 1;
+    if (read) delete PRE[keyOf(action, args)]; else if (!KEEP[action] && !quiet) PRE = {}; // any action may change what a read answers
     var sent = pre && pre.who === body.personId && pre.token === body.deviceToken && Date.now() - pre.at < 8000 ? pre.p : post(body);
     return sent.then(function (res) {
       // Kept only while the same sign-in is still on this phone: an answer that arrives after "Sign out" is not kept.
       if (res.ok && KEEP[action] && state.session.deviceToken && state.session.deviceToken === body.deviceToken) keep(keyOf(action, args), res.data);
+      // A saved change may have made alerts for others: the server is asked (in the background) to send their phone notifications.
+      if (res.ok && !read && !quiet && !KEEP[action] && window.GJPushUI) window.GJPushUI.afterWrite();
       if (read && gen !== state.gen) return NEVER; // the person is on another screen now
       if (res.ok) return res.data;
       if (res.code === 'AUTH') { state.me = null; viewLogin(); }
@@ -369,6 +404,7 @@
       }))]));
       show(cards);
       if (!wasAuto) prefetch();
+      if (!wasAuto && !state.cachePass && window.GJPushUI) window.GJPushUI.check(); // notifications not on yet: ask (once per opening)
       if (!wasAuto && !state.cachePass) warmUp();
     }).catch(function (e) {
       if (e.code === 'AUTH') return;
@@ -654,7 +690,7 @@
     send.disabled = true;
     function dates() { var out = []; for (var d = from.value; d && d <= (f.kind === 'half' ? from.value : to.value) && out.length < 62; d = addDays(d, 1)) out.push(d); return out; }
     function input() { return { editId: editId || undefined, kind: f.kind, dates: dates(), halfStart: f.kind === 'half' ? half.value : '', reasonCode: reason.value, reasonText: text.value, extremeEmergency: f.extremeEmergency }; }
-    var timer, seq = 0;
+    var timer, seq = 0, touched = false;
     function preview() {
       clearTimeout(timer);
       timer = setTimeout(function () {
@@ -663,7 +699,11 @@
           if (my !== seq) return;
           var map = { auto: ['green', 'Will be auto-approved', 'ok'], aakash: ['amber', 'Goes to Aakash', 'user'], special: ['violet', 'Needs Aakash + Varun', 'users'], varun: ['amber', 'Goes to Varun', 'user'], recorded: ['green', 'Will be recorded. No approval needed.', 'ok'], blocked: ['red', '', 'restrict'] };
           var m = map[p.decision];
-          var kids = [h('div', { class: 'result ' + m[0] }, [I(m[2], 20), h('span', {}, p.decision === 'blocked' ? p.reasons.join(' ') : m[1] + (p.type ? ' · ' + p.type : ''))])];
+          // A missing reason is not shown as an error before the person has reached the reason fields (same check, calmer screen).
+          var shown = p.decision === 'blocked' && !touched ? p.reasons.filter(function (x) { return !/^(Choose a reason|Write the reason)/.test(x); }) : p.reasons;
+          var kids = p.decision === 'blocked' && !shown.length
+            ? [h('div', { class: 'result' }, [I('info', 20), h('span', {}, 'Choose a reason and write a few words to see the result.')])]
+            : [h('div', { class: 'result ' + m[0] }, [I(m[2], 20), h('span', {}, p.decision === 'blocked' ? shown.join(' ') : m[1] + (p.type ? ' · ' + p.type : ''))])];
           if (p.decision !== 'blocked' && p.decision !== 'auto' && p.decision !== 'recorded') kids.push(h('p', { class: 'muted', style: 'margin-top:6px' }, p.reasons.join(' ')));
           (p.warnings || []).forEach(function (w) {
             var box = h('div', { class: /^This is request number/.test(w) ? 'warn red' : 'warn' }, w);
@@ -683,8 +723,10 @@
       toWrap.hidden = f.kind === 'half'; halfWrap.hidden = f.kind !== 'half'; if (typeof dayLabel !== 'undefined' && dayLabel) dayLabel.textContent = f.kind === 'half' ? 'Date' : 'First day'; preview();
     }
     from.addEventListener('change', function () { if (to.value < from.value) to.value = from.value; preview(); });
-    [to, half, reason].forEach(function (el) { el.addEventListener('change', preview); });
+    [to, half].forEach(function (el) { el.addEventListener('change', preview); });
+    reason.addEventListener('change', function () { touched = true; preview(); });
     text.addEventListener('input', preview);
+    text.addEventListener('blur', function () { touched = true; preview(); });
     var title = h('h1', {}, 'Apply for leave'), editBar = h('div', {}), dayLabel = null;
     dayLabel = h('label', {}, 'First day');
     withIcon(send, 'home-early', 18);
@@ -867,8 +909,8 @@
   // ---------- more ----------
   VIEWS.more = function () {
     var me = state.me;
-    var cards = [h('h1', {}, 'More'), h('div', { class: 'card profile' }, [avatar(me.name, 'lg'), h('div', { class: 'grow' }, [h('div', { class: 't' }, me.name),
-      h('div', { class: 's' }, me.group + ' · Duty ' + me.dutyStart + '–' + me.dutyEnd)]), me.role !== 'staff' ? h('span', { class: 'chip blue' }, me.role === 'owner' ? 'Owner' : 'Manager') : null])];
+    var cards = [h('h1', {}, 'More'), h('div', { class: 'card profile' }, [avatar(me.name, 'lg'), h('div', { class: 'grow' }, [h('div', { class: 't' }, [me.name, me.role !== 'staff' ? h('span', { class: 'chip blue', style: 'margin-left:8px;vertical-align:2px' }, me.role === 'owner' ? 'Owner' : 'Manager') : null]),
+      h('div', { class: 's' }, me.group + ' · Duty ' + me.dutyStart + '–' + me.dutyEnd)])])];
     if (window.GJProgress) cards.push(h('div', { class: 'menu-group' }, [h('div', { class: 'section-title' }, 'Progress'),
       h('button', { type: 'button', class: 'menu-item', onclick: function () { window.GJProgress.open('me'); } }, [h('span', { class: 'icon-tile green' }, I('award', 20)), h('span', { class: 'grow' }, ['My progress', h('span', { class: 's' }, 'Level, streak and badges')]), I('right', 18, 'chev')]),
       h('button', { type: 'button', class: 'menu-item', onclick: function () { window.GJProgress.open('team'); } }, [h('span', { class: 'icon-tile violet' }, I('trophy', 20)), h('span', { class: 'grow' }, ['Team progress', h('span', { class: 's' }, 'Everyone’s level and badges')]), I('right', 18, 'chev')])]));

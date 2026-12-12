@@ -3810,6 +3810,266 @@
   else root.GJProgressSrv = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
+// ===== src/server/webpush.js =====
+/**
+ * Web Push (VAPID) without any library: P-256 ECDSA signing in plain JavaScript (BigInt), so the
+ * Apps Script server can sign the VAPID header itself. Pushes are sent WITHOUT a payload: the phone's
+ * service worker then asks the server for the alert text (no message content travels through Google /
+ * Apple / Mozilla push servers, and no payload encryption is needed).
+ *
+ * Owner, 12 Dec 2026: "notification on karo ... sirf uske kaam ki".
+ */
+(function (root) {
+  'use strict';
+  var P = BigInt('0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff');
+  var N = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+  var A = P - BigInt(3);
+  var G = { x: BigInt('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'), y: BigInt('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5') };
+  var ZERO = BigInt(0), ONE = BigInt(1), TWO = BigInt(2), THREE = BigInt(3), FOUR = BigInt(4), EIGHT = BigInt(8);
+
+  function mod(a, m) { var r = a % m; return r < ZERO ? r + m : r; }
+  function inv(a, m) { // extended Euclid
+    var t = ZERO, nt = ONE, r = m, nr = mod(a, m);
+    while (nr !== ZERO) { var q = r / nr, x = t - q * nt; t = nt; nt = x; x = r - q * nr; r = nr; nr = x; }
+    return mod(t, m);
+  }
+  // Jacobian coordinates: (X, Y, Z) stands for (X/Z^2, Y/Z^3). Z = 0 is the point at infinity.
+  function dbl(p) {
+    if (p.z === ZERO || p.y === ZERO) return { x: ZERO, y: ONE, z: ZERO };
+    var yy = mod(p.y * p.y, P), s = mod(FOUR * p.x * yy, P), zz = mod(p.z * p.z, P);
+    var m = mod(THREE * mod((p.x - zz) * (p.x + zz), P), P); // a = -3
+    var x = mod(m * m - TWO * s, P);
+    var y = mod(m * (s - x) - EIGHT * yy * yy, P);
+    var z = mod(TWO * p.y * p.z, P);
+    return { x: x, y: y, z: z };
+  }
+  function add(p, q) {
+    if (p.z === ZERO) return q; if (q.z === ZERO) return p;
+    var z1z1 = mod(p.z * p.z, P), z2z2 = mod(q.z * q.z, P);
+    var u1 = mod(p.x * z2z2, P), u2 = mod(q.x * z1z1, P);
+    var s1 = mod(p.y * q.z * z2z2, P), s2 = mod(q.y * p.z * z1z1, P);
+    if (u1 === u2) return s1 === s2 ? dbl(p) : { x: ZERO, y: ONE, z: ZERO };
+    var h = mod(u2 - u1, P), r = mod(s2 - s1, P), hh = mod(h * h, P), hhh = mod(h * hh, P), v = mod(u1 * hh, P);
+    var x = mod(r * r - hhh - TWO * v, P);
+    var y = mod(r * (v - x) - s1 * hhh, P);
+    var z = mod(p.z * q.z * h, P);
+    return { x: x, y: y, z: z };
+  }
+  function mul(k, pt) {
+    var r = { x: ZERO, y: ONE, z: ZERO }, q = { x: pt.x, y: pt.y, z: ONE };
+    while (k > ZERO) { if (k & ONE) r = add(r, q); q = dbl(q); k >>= ONE; }
+    return r;
+  }
+  function affine(p) { var zi = inv(p.z, P), zi2 = mod(zi * zi, P); return { x: mod(p.x * zi2, P), y: mod(p.y * zi2 * zi, P) }; }
+
+  function bytesToBig(b) { var h = '0x'; for (var i = 0; i < b.length; i++) h += ('0' + (b[i] & 255).toString(16)).slice(-2); return b.length ? BigInt(h) : ZERO; }
+  function bigToBytes(x, len) { var h = x.toString(16); while (h.length < len * 2) h = '0' + h; var out = []; for (var i = 0; i < len; i++) out.push(parseInt(h.substr(i * 2, 2), 16)); return out; }
+  var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  function b64url(bytes) {
+    var s = '', i;
+    for (i = 0; i + 2 < bytes.length; i += 3) { var n = ((bytes[i] & 255) << 16) | ((bytes[i + 1] & 255) << 8) | (bytes[i + 2] & 255); s += B64[n >> 18] + B64[(n >> 12) & 63] + B64[(n >> 6) & 63] + B64[n & 63]; }
+    var rest = bytes.length - i;
+    if (rest === 1) { var a = (bytes[i] & 255) << 16; s += B64[a >> 18] + B64[(a >> 12) & 63]; }
+    if (rest === 2) { var b = ((bytes[i] & 255) << 16) | ((bytes[i + 1] & 255) << 8); s += B64[b >> 18] + B64[(b >> 12) & 63] + B64[(b >> 6) & 63]; }
+    return s;
+  }
+  function fromB64url(s) {
+    var out = [], buf = 0, bits = 0;
+    for (var i = 0; i < s.length; i++) { var v = B64.indexOf(s[i]); if (v < 0) continue; buf = (buf << 6) | v; bits += 6; if (bits >= 8) { bits -= 8; out.push((buf >> bits) & 255); } }
+    return out;
+  }
+  function utf8(s) { var out = [], e = unescape(encodeURIComponent(s)); for (var i = 0; i < e.length; i++) out.push(e.charCodeAt(i)); return out; }
+
+  /** A new key pair from 32+ random bytes: { d: hex, publicKey: base64url of the 65-byte uncompressed point }. */
+  function makeKeys(random) {
+    var d = mod(bytesToBig(random), N - ONE) + ONE;
+    var q = affine(mul(d, G));
+    return { d: d.toString(16), publicKey: b64url([4].concat(bigToBytes(q.x, 32), bigToBytes(q.y, 32))) };
+  }
+  /** ES256 signature (64 bytes r||s) of a SHA-256 hash, with a random nonce. */
+  function sign(hash, dHex, random) {
+    var d = BigInt('0x' + dHex), e = bytesToBig(hash);
+    for (var tries = 0; tries < 8; tries++) {
+      var k = mod(bytesToBig(random(tries)), N - ONE) + ONE;
+      var r = mod(affine(mul(k, G)).x, N);
+      if (r === ZERO) continue;
+      var s = mod(inv(k, N) * (e + r * d), N);
+      if (s === ZERO) continue;
+      if (s > N / TWO) s = N - s; // low-S form
+      return bigToBytes(r, 32).concat(bigToBytes(s, 32));
+    }
+    throw new Error('signing failed');
+  }
+  /**
+   * The Authorization header for one push service (its origin is the JWT audience).
+   * sha256(bytes) -> bytes; random(i) -> 32+ random bytes.
+   */
+  function vapidAuth(endpoint, keys, subject, nowMs, sha256, random) {
+    var aud = /^(https:\/\/[^\/]+)/.exec(endpoint)[1];
+    var head = b64url(utf8(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+    var body = b64url(utf8(JSON.stringify({ aud: aud, exp: Math.floor(nowMs / 1000) + 12 * 3600, sub: subject })));
+    var input = head + '.' + body;
+    var sig = sign(sha256(utf8(input)), keys.d, random);
+    return 'vapid t=' + input + '.' + b64url(sig) + ', k=' + keys.publicKey;
+  }
+
+  var api = { makeKeys: makeKeys, sign: sign, vapidAuth: vapidAuth, b64url: b64url, fromB64url: fromB64url, utf8: utf8 };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.GJWebPush = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+// ===== src/server/push.js =====
+/**
+ * Phone notifications (Web Push). Owner, 12 Dec 2026: every person gets a push only for alerts that are
+ * about them / need them; no spam; a daily limit; nothing at night.
+ *
+ * Storage: Script Properties (no new Sheet tab, no schema change).
+ *   push.vapid          { d, publicKey }                       the server's key pair (made once)
+ *   push.p.<personId>   { subs: [{ endpoint, label, at }], last, day, count }
+ * A push carries no text. The phone's service worker asks the server ('notifications') for the alert itself.
+ *
+ * env needs: props { get(k), set(k, v), del(k), all() }, fetchAll([{ url, headers }]) -> [status], sha256Bytes(bytes),
+ * randomBytes() -> 32+ bytes, withLock(fn). Without env.props (old server glue) everything here is a quiet no-op.
+ */
+(function (root) {
+  'use strict';
+  var req = (typeof require !== 'undefined') ? require : null;
+  var Core = req ? req('./core.js') : root.GJCore;
+  var WP = req ? req('./webpush.js') : root.GJWebPush;
+  var H = Core._;
+
+  var SUBJECT = 'mailto:varunsaini08581@gmail.com';
+  var CAP = { staff: 6, manager: 15, owner: 15 };      // pushes per person per day; more alerts stay in the app
+  var QUIET_FROM = 22, QUIET_TO = 8;                   // IST hours: no push at night (the alerts wait in the app)
+  var MAX_AGE = 12 * 3600000;                          // an alert older than this is not pushed any more
+  var MAX_SUBS = 3;                                    // phones / browsers per person
+  // Info-only alerts that the bosses see in the app but are not pushed for (the same idea as the owner's e-mail rule of 30 Nov 2026).
+  var NOT_PUSHED = {
+    manager: { violation: 1, withdrawn: 1, incident: 1 },
+    owner: { violation: 1, absent: 1, withdrawn: 1, incident: 1 }
+  };
+  // Push services of Chrome / Android, Firefox, Edge / Windows and Safari / iPhone. Nothing else is ever called.
+  var HOSTS = /^https:\/\/(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|[a-z0-9.-]+\.notify\.windows\.com|web\.push\.apple\.com|[a-z0-9.-]+\.push\.apple\.com)\//;
+
+  function ready(ctx) { return !!(ctx.env && ctx.env.props && ctx.env.fetchAll); }
+  function readJson(ctx, key) { try { var v = ctx.env.props.get(key); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+  function state(ctx, pid) { var s = readJson(ctx, 'push.p.' + pid) || {}; s.subs = Array.isArray(s.subs) ? s.subs : []; return s; }
+  function save(ctx, pid, s) { if (s.subs.length) ctx.env.props.set('push.p.' + pid, JSON.stringify(s)); else ctx.env.props.del('push.p.' + pid); }
+  function locked(ctx, fn) { return ctx.env.withLock ? ctx.env.withLock(fn) : fn(); }
+
+  function keys(ctx) {
+    var k = readJson(ctx, 'push.vapid');
+    if (k && k.d && k.publicKey) return k;
+    return locked(ctx, function () {
+      var again = readJson(ctx, 'push.vapid');
+      if (again && again.d && again.publicKey) return again;
+      var made = WP.makeKeys(ctx.env.randomBytes());
+      ctx.env.props.set('push.vapid', JSON.stringify(made));
+      return made;
+    });
+  }
+
+  function pushKey(ctx) {
+    if (!ready(ctx)) H.fail('BLOCKED', 'Notifications are not available on the server yet.');
+    return { publicKey: keys(ctx).publicKey };
+  }
+  function subscribe(ctx, actor, a) {
+    if (!ready(ctx)) H.fail('BLOCKED', 'Notifications are not available on the server yet.');
+    var endpoint = String(a.endpoint || '');
+    if (endpoint.length > 1000 || !HOSTS.test(endpoint)) H.fail('BLOCKED', 'This browser cannot receive notifications.');
+    return locked(ctx, function () {
+      // One phone belongs to one person: the same endpoint is removed from anybody else (a shared or handed-over phone).
+      var all = ctx.env.props.all();
+      Object.keys(all).forEach(function (k) {
+        if (k.indexOf('push.p.') !== 0 || k === 'push.p.' + actor.id) return;
+        var pid = k.slice(7), s = state(ctx, pid), before = s.subs.length;
+        s.subs = s.subs.filter(function (x) { return x.endpoint !== endpoint; });
+        if (s.subs.length !== before) save(ctx, pid, s);
+      });
+      var mine = state(ctx, actor.id);
+      mine.subs = mine.subs.filter(function (x) { return x.endpoint !== endpoint; });
+      mine.subs.push({ endpoint: endpoint, label: String(a.label || '').slice(0, 60), at: ctx.now });
+      mine.subs = mine.subs.slice(-MAX_SUBS);
+      if (!mine.last) mine.last = ctx.now; // nothing from before the switch-on is pushed
+      save(ctx, actor.id, mine);
+      return { on: true };
+    });
+  }
+  function unsubscribe(ctx, actor, a) {
+    if (!ready(ctx)) return { on: false };
+    return locked(ctx, function () {
+      var mine = state(ctx, actor.id);
+      mine.subs = mine.subs.filter(function (x) { return x.endpoint !== String(a.endpoint || ''); });
+      save(ctx, actor.id, mine);
+      return { on: false };
+    });
+  }
+  /** Is this phone (endpoint) registered for this person? */
+  function status(ctx, actor, a) {
+    if (!ready(ctx)) return { available: false, on: false };
+    var mine = state(ctx, actor.id);
+    return { available: true, on: mine.subs.some(function (x) { return x.endpoint === String(a.endpoint || ''); }) };
+  }
+
+  function istHour(ms) { return new Date(ms + H.IST_OFFSET_MS).getUTCHours(); }
+  function istDay(ms) { return new Date(ms + H.IST_OFFSET_MS).toISOString().slice(0, 10); }
+
+  /**
+   * Sends a push to every person who has new alerts for them since their last push.
+   * Called right after a change (the phone asks for it once the change is saved) and by the 5-minute job.
+   * Returns { sent, people }.
+   */
+  function flush(ctx) {
+    if (!ready(ctx)) return { sent: 0, people: 0 };
+    var hour = istHour(ctx.now);
+    if (hour >= QUIET_FROM || hour < QUIET_TO) return { sent: 0, people: 0, quiet: true };
+    var all = ctx.env.props.all(), owners = Object.keys(all).filter(function (k) { return k.indexOf('push.p.') === 0; });
+    if (!owners.length) return { sent: 0, people: 0 };
+    var people = {}; ctx.db.rows('People').forEach(function (p) { people[p.id] = p; });
+    var plan = [];
+    locked(ctx, function () {
+      if (ctx.db.reset) ctx.db.reset();
+      var notes = ctx.db.rows('Notifications'), today = istDay(ctx.now);
+      owners.forEach(function (k) {
+        var pid = k.slice(7), p = people[pid], s = state(ctx, pid);
+        if (!s.subs.length) return;
+        if (!p || p.active === false) { s.subs = []; save(ctx, pid, s); return; } // the person has left
+        var skip = NOT_PUSHED[p.role] || {}, since = Math.max(Number(s.last) || 0, ctx.now - MAX_AGE);
+        var fresh = notes.filter(function (n) { return n.to === pid && Number(n.createdAt) > since && !n.readAt && !skip[n.kind]; });
+        if (!fresh.length) return;
+        if (s.day !== today) { s.day = today; s.count = 0; }
+        if ((s.count || 0) >= (CAP[p.role] || CAP.staff)) return; // today's limit reached: the alerts wait in the app
+        s.count = (s.count || 0) + 1;
+        s.last = ctx.now;
+        save(ctx, pid, s);
+        s.subs.forEach(function (sub) { plan.push({ pid: pid, endpoint: sub.endpoint }); });
+      });
+    });
+    if (!plan.length) return { sent: 0, people: 0 };
+    var vapid = keys(ctx), auths = {};
+    var requests = plan.map(function (x) {
+      var origin = /^(https:\/\/[^\/]+)/.exec(x.endpoint)[1];
+      if (!auths[origin]) auths[origin] = WP.vapidAuth(x.endpoint, vapid, SUBJECT, ctx.now, ctx.env.sha256Bytes, ctx.env.randomBytes);
+      return { url: x.endpoint, headers: { TTL: '43200', Urgency: 'high', Authorization: auths[origin] } };
+    });
+    var codes = [];
+    try { codes = ctx.env.fetchAll(requests); } catch (e) { codes = []; }
+    // A phone that is gone (uninstalled, permission removed, new key): its registration is removed.
+    var gone = [];
+    plan.forEach(function (x, i) { var c = codes[i]; if (c === 404 || c === 410 || c === 403) gone.push(x); });
+    if (gone.length) locked(ctx, function () {
+      gone.forEach(function (x) { var s = state(ctx, x.pid); s.subs = s.subs.filter(function (y) { return y.endpoint !== x.endpoint; }); save(ctx, x.pid, s); });
+    });
+    var sent = codes.filter(function (c) { return c >= 200 && c < 300; }).length;
+    var who = {}; plan.forEach(function (x) { who[x.pid] = 1; });
+    return { sent: sent, people: Object.keys(who).length };
+  }
+
+  var api = { pushKey: pushKey, subscribe: subscribe, unsubscribe: unsubscribe, status: status, flush: flush, CAP: CAP, NOT_PUSHED: NOT_PUSHED, HOSTS: HOSTS };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.GJPush = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
 // ===== src/server/jobs.js =====
 /**
  * Timed jobs (handoff 3.12): email delivery, reminders, proactive warnings,
@@ -4025,9 +4285,10 @@
   var Admin = (typeof require !== 'undefined') ? require('./admin.js') : root.GJAdmin;
   var Views = (typeof require !== 'undefined') ? require('./views.js') : root.GJViews;
   var Progress = (typeof require !== 'undefined') ? require('./progress.js') : root.GJProgressSrv;
+  var Push = (typeof require !== 'undefined') ? require('./push.js') : root.GJPush;
 
   var MIN_CLIENT_VERSION = 1; // version gate: an old cached app must update before it can do anything
-  var SERVER_VERSION = 11;    // goes up with every server release; the phone shows it under More
+  var SERVER_VERSION = 12;    // goes up with every server release; the phone shows it under More
   var Schema = (typeof require !== 'undefined') ? require('./schema.js') : root.GJSchema;
   var Leave = (typeof require !== 'undefined') ? require('../rules/leave.js') : root.GJLeave;
 
@@ -4255,6 +4516,13 @@
       return ctx.db.rows('Devices').map(function (d) { return { id: d.id, name: names[d.personId], label: d.label, status: d.status, requestedAt: d.requestedAt, decidedAt: d.decidedAt }; });
     },
     decideDevice: function (ctx, actor, a) { return Core.decideDevice(ctx, actor, a.id, !!a.approve); },
+    // Phone notifications (owner, 12 Dec 2026). They use their own short lock (Script Properties), never the Sheet lock.
+    pushKey: function (ctx) { return Push.pushKey(ctx); },
+    pushSubscribe: function (ctx, actor, a) { return Push.subscribe(ctx, actor, a); },
+    pushUnsubscribe: function (ctx, actor, a) { return Push.unsubscribe(ctx, actor, a); },
+    pushStatus: function (ctx, actor, a) { return Push.status(ctx, actor, a); },
+    pushFlush: function (ctx) { var r = Push.flush(ctx); return { sent: r.sent }; },
+    batch: function () { return []; }, // handled in handle() (needs the whole request)
     notifications: function (ctx, actor) {
       return ctx.db.rows('Notifications').filter(function (n) { return n.to === actor.id; }).slice(-50)
         .map(function (n) { return { id: n.id, kind: n.kind, title: n.title, body: n.body, ref: n.ref, createdAt: n.createdAt, readAt: n.readAt }; });
@@ -4266,10 +4534,11 @@
 
   // Actions that only read. Everything else changes data and runs, from start to end, inside the server lock.
   var READ_ONLY = { violations: 1, me: 1, previewLeave: 1, myLeaves: 1, pending: 1, effect: 1, photo: 1, myMonth: 1, today: 1, approvals: 1, incidentItems: 1,
-    disputes: 1, staffLeaves: 1, getSettings: 1, restrictions: 1, board: 1, todayAtGJ: 1, inShopNow: 1, calendar: 1, myRestrictions: 1, monthReport: 1, devices: 1, notifications: 1, progress: 1 };
+    disputes: 1, staffLeaves: 1, getSettings: 1, restrictions: 1, board: 1, todayAtGJ: 1, inShopNow: 1, calendar: 1, myRestrictions: 1, monthReport: 1, devices: 1, notifications: 1, progress: 1,
+    pushKey: 1, pushSubscribe: 1, pushUnsubscribe: 1, pushStatus: 1, pushFlush: 1, batch: 1 };
   var JPEG = /^data:image\/jpeg;base64,[A-Za-z0-9+\/]+=*$/;
   var TEXT_ARGS = ['reason', 'note', 'text', 'reasonText', 'overrideReason', 'label', 'deviceLabel', 'reasonCode', 'email', 'phone', 'halfStart', 'photoId', 'name', 'group',
-    'dutyStart', 'dutyEnd', 'time', 'date', 'month', 'item', 'from', 'to', 'correctedTime', 'calledAt', 'joinedOn', 'kind', 'forPersonId', 'personId', 'id', 'key'];
+    'dutyStart', 'dutyEnd', 'time', 'date', 'month', 'item', 'from', 'to', 'correctedTime', 'calledAt', 'joinedOn', 'kind', 'forPersonId', 'personId', 'id', 'key', 'endpoint'];
   var TEXT_MAX = 2000, LIST_MAX = 400, TOTAL_MAX = 12000; // one request, without its photo, is never bigger than this
 
   /** Slow work that must not hold the lock: the photo upload. Runs after sign-in is checked, before the lock. */
@@ -4326,6 +4595,27 @@
     });
   }
 
+  // Speed (12 Dec 2026): several reads in one request (one Apps Script start-up instead of 3 or 4, the Sheet read once).
+  // Only reads; each answer is exactly what the single call would have answered.
+  var BATCHABLE = { me: 1, today: 1, notifications: 1, approvals: 1, myMonth: 1, myLeaves: 1, myRestrictions: 1, board: 1, todayAtGJ: 1, calendar: 1, monthReport: 1,
+    getSettings: 1, restrictions: 1, incidentItems: 1, disputes: 1, devices: 1, pending: 1, staffLeaves: 1, progress: 1, violations: 1, inShopNow: 1 };
+  function batch(ctx, actor, args, request) {
+    var calls = Array.isArray(args.calls) ? args.calls.slice(0, 12) : [];
+    return calls.map(function (c) {
+      try {
+        if (!c || typeof c !== 'object' || !own(BATCHABLE, c.action) || !own(READ_ONLY, c.action)) return { ok: false, code: 'UNKNOWN', message: 'Unknown action.' };
+        var a = c.args && typeof c.args === 'object' && !Array.isArray(c.args) ? c.args : {};
+        for (var ti = 0; ti < TEXT_ARGS.length; ti++) { var tv = a[TEXT_ARGS[ti]]; if (tv !== undefined && tv !== null && typeof tv !== 'string') return { ok: false, code: 'BLOCKED', message: 'The request is not valid.' }; }
+        return { ok: true, data: PRIVATE[c.action](ctx, actor, a) };
+      } catch (e) {
+        if (e && e.code) return { ok: false, code: e.code, message: e.message };
+        var ref = 'E' + String(ctx && ctx.now || 0).slice(-7);
+        try { if (typeof console !== 'undefined' && console.error) console.error('GJ Leave error ' + ref + ' in batch "' + (c && c.action) + '": ' + (e && (e.stack || e.message || e))); } catch (e2) { /* no log */ }
+        return { ref: ref, ok: false, code: 'ERROR', message: 'Something went wrong. Please try again.' };
+      }
+    });
+  }
+
   function handle(ctx, request) {
     try {
       request = request || {};
@@ -4349,6 +4639,7 @@
       // The owner's first phone is in use from its first call (also a read): a repeated first sign-in is then an ordinary new phone request.
       if (actor.deviceId && ctx.db.rows('Devices').some(function (d) { return d.id === actor.deviceId && d.decidedBy === 'bootstrap'; }))
         locked(ctx, function () { var d = ctx.db.rows('Devices').filter(function (x) { return x.id === actor.deviceId && x.decidedBy === 'bootstrap'; })[0]; if (d) ctx.db.update('Devices', d.id, { decidedBy: 'bootstrap-used' }); });
+      if (action === 'batch') return { ok: true, data: batch(ctx, actor, args, request) };
       if (own(READ_ONLY, action)) return { ok: true, data: PRIVATE[action](ctx, actor, args) };
       if (own(PREPARE, action)) args = PREPARE[action](ctx, actor, args);
       var photoId = own(PREPARE, action) && args ? args.photoId : '';
@@ -4468,6 +4759,28 @@ function gjEnv_() {
     savePhoto: function (name, data) { return gjTime_('drive', function () { return gjSavePhoto_(name, data); }); },
     readPhoto: function (id) { return gjReadPhoto_(id); },
     removePhoto: function (id) { DriveApp.getFileById(id).setTrashed(true); },
+    // Phone notifications (Web Push): keys and registrations live in Script Properties; pushes go only to the browser push services.
+    props: {
+      get: function (k) { return PropertiesService.getScriptProperties().getProperty(k); },
+      set: function (k, v) { PropertiesService.getScriptProperties().setProperty(k, v); },
+      del: function (k) { PropertiesService.getScriptProperties().deleteProperty(k); },
+      all: function () { return PropertiesService.getScriptProperties().getProperties(); }
+    },
+    fetchAll: function (list) {
+      return gjTime_('push', function () {
+        return UrlFetchApp.fetchAll(list.map(function (r) { return { url: r.url, method: 'post', headers: r.headers, payload: '', muteHttpExceptions: true, followRedirects: false }; }))
+          .map(function (res) { return res.getResponseCode(); });
+      });
+    },
+    sha256Bytes: function (bytes) {
+      return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes.map(function (b) { return b > 127 ? b - 256 : b; })).map(function (b) { return (b + 256) % 256; });
+    },
+    randomBytes: function () {
+      var hex = Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid(), out = [];
+      hex = hex.replace(/-/g, '');
+      for (var i = 0; i + 1 < hex.length && out.length < 40; i += 2) out.push(parseInt(hex.substr(i, 2), 16) ^ Math.floor(Math.random() * 256));
+      return out;
+    },
     withLock: function (fn) {
       if (gjLockDepth_ > 0) return fn(); // already inside the lock in this run
       var lock = LockService.getScriptLock();
@@ -4555,6 +4868,7 @@ function authorizeAll() {
   MailApp.getRemainingDailyQuota();
   DriveApp.getRootFolder().getName();
   ScriptApp.getProjectTriggers();
+  UrlFetchApp.getRequest('https://fcm.googleapis.com/'); // phone notifications (12 Dec 2026)
   return 'Authorized.';
 }
 
@@ -4572,7 +4886,13 @@ function gjJob_(name) {
   try { return GJJobs.run(ctx, name, gjMailer_()); }
   finally { ctx.db.flush(); } // whatever the job managed to do is saved, also when it stopped half-way
 }
-function jobEmails() { return gjJob_('emails'); }
+function jobEmails() {
+  var r = gjJob_('emails');
+  try { GJPush.flush(gjCtx_()); } catch (e) { console.warn('GJ Leave push: ' + (e && e.message)); } // phone notifications the app did not send yet (also those of the timed jobs)
+  return r;
+}
+/** Run once from the editor after the notifications update: Google asks the owner to allow "connect to an external service" (the push services). */
+function authorizePush() { UrlFetchApp.getRequest('https://fcm.googleapis.com/'); return 'Notifications are allowed.'; }
 function jobHourly() { return gjJob_('hourly'); }
 function jobEvening() { return gjJob_('evening'); }
 function jobEndOfDay() { return gjJob_('endOfDay'); }

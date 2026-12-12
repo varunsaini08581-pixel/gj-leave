@@ -327,3 +327,30 @@ li.mine { background: #f5f8ff; margin: 0 -16px; padding-left: 16px; padding-righ
 /* Speed: a screen drawn from the copy kept on the phone, while the fresh copy is on its way. */
 #app.stale::before, #app.stale-off::before { content: 'Updating\2026'; position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 8; background: rgba(15, 27, 61, .88); color: #fff; font-size: 12.5px; font-weight: 700; padding: 5px 12px; border-radius: 999px; pointer-events: none; }
 #app.stale-off::before { content: 'No connection \00B7  saved copy'; background: rgba(185, 28, 28, .9); }
+/* ---------- notifications window (12 Dec 2026) ---------- */
+html.gj-modal-open, html.gj-modal-open body { overflow: hidden; }
+.gj-modal { position: fixed; inset: 0; z-index: 50; background: rgba(15, 23, 42, .55); display: flex; align-items: flex-end; justify-content: center; animation: gj-fade .18s ease-out; }
+.gj-sheet { background: #fff; width: 100%; max-width: 520px; max-height: 92vh; overflow: auto; border-radius: 22px 22px 0 0; padding: 22px 20px calc(18px + env(safe-area-inset-bottom)); box-shadow: 0 -10px 40px rgba(15, 23, 42, .25); animation: gj-up .22s ease-out; }
+@media (min-width: 560px) { .gj-modal { align-items: center; } .gj-sheet { border-radius: 22px; } }
+.gj-sheet h2 { font-size: 21px; margin: 10px 0 6px; }
+.gj-sheet p { margin: 6px 0; }
+.gj-sheet ol { margin: 8px 0 12px; padding-left: 22px; line-height: 1.5; }
+.gj-bell { width: 54px; height: 54px; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: linear-gradient(145deg, #2563eb, #1d4ed8); color: #fff; box-shadow: 0 8px 20px rgba(37, 99, 235, .3); }
+.gj-bell.off { background: linear-gradient(145deg, #94a3b8, #64748b); box-shadow: none; }
+.gj-list-title { font-weight: 700; margin: 14px 0 6px; }
+.gj-ticks { list-style: none; margin: 0 0 12px; padding: 0; }
+.gj-ticks li { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; line-height: 1.4; }
+.gj-ticks li svg { flex: 0 0 auto; color: var(--green, #16a34a); margin-top: 2px; }
+.gj-promise { display: flex; gap: 10px; align-items: flex-start; background: #f0fdf4; border: 1px solid #bbf7d0; color: #14532d; border-radius: 14px; padding: 12px 14px; font-size: 14px; line-height: 1.45; margin: 6px 0 14px; }
+.gj-promise svg { flex: 0 0 auto; margin-top: 1px; }
+.gj-sheet .btns.stack { flex-direction: column; }
+.gj-sheet .btns.stack button, .gj-sheet .btns button { width: 100%; }
+@keyframes gj-up { from { transform: translateY(30px); opacity: .6; } to { transform: none; opacity: 1; } }
+@keyframes gj-fade { from { opacity: 0; } to { opacity: 1; } }
+/* 12 Dec 2026 UI pass */
+.result:not(.green):not(.amber):not(.red):not(.violet) { background: #f1f5f9; color: #475569; font-weight: 500; }
+.prog-mini .item { gap: 12px; }
+.prog-mini .grow { min-width: 0; }
+.prog-mini .xp-row { font-size: 12px; gap: 8px; white-space: nowrap; }
+.prog-mini .xp-row span { overflow: hidden; text-overflow: ellipsis; }
+.prog-mini .xp-row span:first-child { flex: 0 0 auto; }

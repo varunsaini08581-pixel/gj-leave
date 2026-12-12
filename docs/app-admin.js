@@ -81,7 +81,7 @@
       var cnt = function (f) { return b.people.filter(f).length; };
       var sum = h('div', { class: 'board-sum' }, [
         h('div', { class: 'good' }, [h('b', {}, String(cnt(function (p) { return p.state === 'In'; }))), 'In']),
-        h('div', { class: 'warnv' }, [h('b', {}, String(cnt(function (p) { return p.state === 'Out right now' || p.state === 'Not in yet'; }))), 'Out / not in']),
+        h('div', { class: 'warnv' }, [h('b', {}, String(cnt(function (p) { return p.state === 'Out right now' || p.state === 'Not in yet'; }))), 'Not in']),
         h('div', { class: 'bad' }, [h('b', {}, String(cnt(function (p) { return p.state.indexOf('late') !== -1 || (p.lateMinutes > 10 && p.checkInAt); }))), 'Late']),
         h('div', {}, [h('b', {}, String(cnt(function (p) { return p.state === 'On leave' || p.state === 'Roster off'; }))), 'Away'])]);
       card.replaceChildren(h('h2', {}, [I('store', 18), 'Shop today']), sum, h('ul', { class: 'list' }, b.people.map(function (p) {

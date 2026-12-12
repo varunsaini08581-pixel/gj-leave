@@ -13,9 +13,10 @@
   var Admin = (typeof require !== 'undefined') ? require('./admin.js') : root.GJAdmin;
   var Views = (typeof require !== 'undefined') ? require('./views.js') : root.GJViews;
   var Progress = (typeof require !== 'undefined') ? require('./progress.js') : root.GJProgressSrv;
+  var Push = (typeof require !== 'undefined') ? require('./push.js') : root.GJPush;
 
   var MIN_CLIENT_VERSION = 1; // version gate: an old cached app must update before it can do anything
-  var SERVER_VERSION = 11;    // goes up with every server release; the phone shows it under More
+  var SERVER_VERSION = 12;    // goes up with every server release; the phone shows it under More
   var Schema = (typeof require !== 'undefined') ? require('./schema.js') : root.GJSchema;
   var Leave = (typeof require !== 'undefined') ? require('../rules/leave.js') : root.GJLeave;
 
@@ -243,6 +244,13 @@
       return ctx.db.rows('Devices').map(function (d) { return { id: d.id, name: names[d.personId], label: d.label, status: d.status, requestedAt: d.requestedAt, decidedAt: d.decidedAt }; });
     },
     decideDevice: function (ctx, actor, a) { return Core.decideDevice(ctx, actor, a.id, !!a.approve); },
+    // Phone notifications (owner, 12 Dec 2026). They use their own short lock (Script Properties), never the Sheet lock.
+    pushKey: function (ctx) { return Push.pushKey(ctx); },
+    pushSubscribe: function (ctx, actor, a) { return Push.subscribe(ctx, actor, a); },
+    pushUnsubscribe: function (ctx, actor, a) { return Push.unsubscribe(ctx, actor, a); },
+    pushStatus: function (ctx, actor, a) { return Push.status(ctx, actor, a); },
+    pushFlush: function (ctx) { var r = Push.flush(ctx); return { sent: r.sent }; },
+    batch: function () { return []; }, // handled in handle() (needs the whole request)
     notifications: function (ctx, actor) {
       return ctx.db.rows('Notifications').filter(function (n) { return n.to === actor.id; }).slice(-50)
         .map(function (n) { return { id: n.id, kind: n.kind, title: n.title, body: n.body, ref: n.ref, createdAt: n.createdAt, readAt: n.readAt }; });
@@ -254,10 +262,11 @@
 
   // Actions that only read. Everything else changes data and runs, from start to end, inside the server lock.
   var READ_ONLY = { violations: 1, me: 1, previewLeave: 1, myLeaves: 1, pending: 1, effect: 1, photo: 1, myMonth: 1, today: 1, approvals: 1, incidentItems: 1,
-    disputes: 1, staffLeaves: 1, getSettings: 1, restrictions: 1, board: 1, todayAtGJ: 1, inShopNow: 1, calendar: 1, myRestrictions: 1, monthReport: 1, devices: 1, notifications: 1, progress: 1 };
+    disputes: 1, staffLeaves: 1, getSettings: 1, restrictions: 1, board: 1, todayAtGJ: 1, inShopNow: 1, calendar: 1, myRestrictions: 1, monthReport: 1, devices: 1, notifications: 1, progress: 1,
+    pushKey: 1, pushSubscribe: 1, pushUnsubscribe: 1, pushStatus: 1, pushFlush: 1, batch: 1 };
   var JPEG = /^data:image\/jpeg;base64,[A-Za-z0-9+\/]+=*$/;
   var TEXT_ARGS = ['reason', 'note', 'text', 'reasonText', 'overrideReason', 'label', 'deviceLabel', 'reasonCode', 'email', 'phone', 'halfStart', 'photoId', 'name', 'group',
-    'dutyStart', 'dutyEnd', 'time', 'date', 'month', 'item', 'from', 'to', 'correctedTime', 'calledAt', 'joinedOn', 'kind', 'forPersonId', 'personId', 'id', 'key'];
+    'dutyStart', 'dutyEnd', 'time', 'date', 'month', 'item', 'from', 'to', 'correctedTime', 'calledAt', 'joinedOn', 'kind', 'forPersonId', 'personId', 'id', 'key', 'endpoint'];
   var TEXT_MAX = 2000, LIST_MAX = 400, TOTAL_MAX = 12000; // one request, without its photo, is never bigger than this
 
   /** Slow work that must not hold the lock: the photo upload. Runs after sign-in is checked, before the lock. */
@@ -314,6 +323,27 @@
     });
   }
 
+  // Speed (12 Dec 2026): several reads in one request (one Apps Script start-up instead of 3 or 4, the Sheet read once).
+  // Only reads; each answer is exactly what the single call would have answered.
+  var BATCHABLE = { me: 1, today: 1, notifications: 1, approvals: 1, myMonth: 1, myLeaves: 1, myRestrictions: 1, board: 1, todayAtGJ: 1, calendar: 1, monthReport: 1,
+    getSettings: 1, restrictions: 1, incidentItems: 1, disputes: 1, devices: 1, pending: 1, staffLeaves: 1, progress: 1, violations: 1, inShopNow: 1 };
+  function batch(ctx, actor, args, request) {
+    var calls = Array.isArray(args.calls) ? args.calls.slice(0, 12) : [];
+    return calls.map(function (c) {
+      try {
+        if (!c || typeof c !== 'object' || !own(BATCHABLE, c.action) || !own(READ_ONLY, c.action)) return { ok: false, code: 'UNKNOWN', message: 'Unknown action.' };
+        var a = c.args && typeof c.args === 'object' && !Array.isArray(c.args) ? c.args : {};
+        for (var ti = 0; ti < TEXT_ARGS.length; ti++) { var tv = a[TEXT_ARGS[ti]]; if (tv !== undefined && tv !== null && typeof tv !== 'string') return { ok: false, code: 'BLOCKED', message: 'The request is not valid.' }; }
+        return { ok: true, data: PRIVATE[c.action](ctx, actor, a) };
+      } catch (e) {
+        if (e && e.code) return { ok: false, code: e.code, message: e.message };
+        var ref = 'E' + String(ctx && ctx.now || 0).slice(-7);
+        try { if (typeof console !== 'undefined' && console.error) console.error('GJ Leave error ' + ref + ' in batch "' + (c && c.action) + '": ' + (e && (e.stack || e.message || e))); } catch (e2) { /* no log */ }
+        return { ref: ref, ok: false, code: 'ERROR', message: 'Something went wrong. Please try again.' };
+      }
+    });
+  }
+
   function handle(ctx, request) {
     try {
       request = request || {};
@@ -337,6 +367,7 @@
       // The owner's first phone is in use from its first call (also a read): a repeated first sign-in is then an ordinary new phone request.
       if (actor.deviceId && ctx.db.rows('Devices').some(function (d) { return d.id === actor.deviceId && d.decidedBy === 'bootstrap'; }))
         locked(ctx, function () { var d = ctx.db.rows('Devices').filter(function (x) { return x.id === actor.deviceId && x.decidedBy === 'bootstrap'; })[0]; if (d) ctx.db.update('Devices', d.id, { decidedBy: 'bootstrap-used' }); });
+      if (action === 'batch') return { ok: true, data: batch(ctx, actor, args, request) };
       if (own(READ_ONLY, action)) return { ok: true, data: PRIVATE[action](ctx, actor, args) };
       if (own(PREPARE, action)) args = PREPARE[action](ctx, actor, args);
       var photoId = own(PREPARE, action) && args ? args.photoId : '';
