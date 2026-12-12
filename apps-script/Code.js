@@ -2165,6 +2165,52 @@
   }
   function niceDay(d) { return d.slice(8) + '-' + d.slice(5, 7); }
   /**
+   * Owner 12 Dec 2026: Aakash or Varun gives someone a late arrival / early leaving that the clash rule
+   * would stop (two people of Calls away at the same time). A written reason is required; it is logged and
+   * the other of the two is told. Staff cannot do this. Varun's restricted times still stop Aakash.
+   * An open request of the same kind that day is replaced; the new one is approved at once.
+   */
+  function overrideShort(ctx, actor, a) {
+    return ctx.env.withLock(function () {
+      boss(actor);
+      var person = H.find(ctx, 'People', a.forPersonId);
+      if (!person || person.role === 'owner') H.fail('NOT_FOUND', 'No such staff member.');
+      if (person.id === actor.id) H.fail('FORBIDDEN', 'Nobody overrides a rule for himself.');
+      var why = String(a.overrideReason || '').trim();
+      if (!why) H.fail('REASON', 'Write the reason for the override.');
+      var date = a.date || H.today(ctx);
+      if (!Cal.isDate(date)) H.fail('BLOCKED', 'Pick an exact date.');
+      if (a.kind !== 'late' && a.kind !== 'early') H.fail('BLOCKED', 'Choose late or early.');
+      if (!Cal.isTime(a.time)) H.fail('BLOCKED', 'Enter the exact time.');
+      if (date < H.today(ctx)) H.fail('BLOCKED', 'This date has passed.');
+      if (date > Cal.addDays(H.today(ctx), 14)) H.fail('BLOCKED', 'Only the next 14 days.');
+      H.assertOpen(ctx, date);
+      var day = expectedDay(ctx, person, date), t = hhmmToMin(a.time);
+      if (day.fullLeave) H.fail('BLOCKED', person.name + ' is on leave that day.');
+      var minutes = a.kind === 'late' ? t - day.start : day.end - t;
+      if (minutes <= 0) H.fail('BLOCKED', a.kind === 'late' ? 'That time is not after the duty start.' : 'That time is not before the duty end.');
+      if (minutes > Minutes.DEFAULTS.halfDayAfterMinutes) H.fail('BLOCKED', 'More than 2 hours is a half day. Use "Override a rule (leave)" with a half day.');
+      if (punchesToday(ctx, person.id, date, a.kind === 'late' ? 'in' : 'out').length) H.fail('BLOCKED', a.kind === 'late' ? person.name + ' has already checked in.' : person.name + ' has already checked out.');
+      if (date === H.today(ctx) && (a.kind === 'late' ? nowMin(ctx) >= t : nowMin(ctx) > t)) H.fail('BLOCKED', 'That time has passed.');
+      if (actor.role !== 'owner') H.assertNotInWindow(ctx, person, date, a.kind === 'late' ? day.start : t, a.kind === 'late' ? t : day.end);
+      ctx.db.rows('ShortRequests').forEach(function (q) {
+        if (q.personId === person.id && q.date === date && q.kind === a.kind && (q.status === 'Pending' || q.status === 'Approved')) ctx.db.update('ShortRequests', q.id, { status: 'Replaced' });
+      });
+      var note = 'Clash rule overridden by ' + actor.name + ': ' + why;
+      var row = { id: ctx.env.randomId(), personId: person.id, date: date, kind: a.kind, time: a.time, submittedAt: ctx.now, status: 'Approved', note: note,
+        decidedAt: ctx.now, decidedBy: actor.id, decisionReason: note };
+      ctx.db.insert('ShortRequests', row);
+      recountDay(ctx, person.id, date);
+      H.audit(ctx, actor.id, 'short.override', row.id, { personId: person.id, kind: a.kind, time: a.time, reason: why });
+      H.notify(ctx, person.id, 'decision', (a.kind === 'late' ? 'Late arrival' : 'Early leaving') + ' approved', niceDay(date) + ', ' + a.time + ' (entered by ' + actor.name + ')', row.id);
+      H.byRole(ctx, 'manager').concat(H.byRole(ctx, 'owner')).forEach(function (m) {
+        if (m.id !== actor.id) H.notify(ctx, m.id, 'override', 'Override by ' + actor.name, person.name + ': ' + (a.kind === 'late' ? 'late till ' : 'leaves at ') + a.time + ', ' + niceDay(date) + ' \u2014 ' + why, row.id);
+      });
+      return { id: row.id, status: 'Approved', minutes: minutes };
+    });
+  }
+
+  /**
    * Owner 12 Dec 2026: Aakash or Varun can change the time of someone's late / early request
    * (waiting or approved), for example when it was approved for the wrong time. Setting the time is
    * their decision, so a waiting request is approved at the new time. The person is told.
@@ -2940,7 +2986,7 @@
   }
 
   var api = { requestShort: requestShort, decideShort: decideShort, checkIn: checkIn, checkOut: checkOut, goingOut: goingOut, decideOuting: decideOuting,
-    imBack: imBack, confirmBack: confirmBack, _setDressCheck: function (on) { DRESS_CHECK_ON = !!on; }, _dressCheckOn: function () { return DRESS_CHECK_ON; }, manualCheckOut: manualCheckOut, inShopNow: inShopNow, sendHomeEarly: sendHomeEarly, undoCheckOut: undoCheckOut, undoCheckIn: undoCheckIn, cancelShort: cancelShort, changeShort: changeShort, keepAbsent: keepAbsent, expectedDay: expectedDay, uncovered: uncovered, decideDress: decideDress, manualCheckIn: manualCheckIn, effectOf: effectOf, hints: hints, dressIssues: dressIssues, remindBack: remindBack, myMonth: myMonth, liveMonth: liveMonth, endOfDay: endOfDay, excuseAbsence: excuseAbsence,
+    imBack: imBack, confirmBack: confirmBack, _setDressCheck: function (on) { DRESS_CHECK_ON = !!on; }, _dressCheckOn: function () { return DRESS_CHECK_ON; }, manualCheckOut: manualCheckOut, inShopNow: inShopNow, sendHomeEarly: sendHomeEarly, undoCheckOut: undoCheckOut, undoCheckIn: undoCheckIn, cancelShort: cancelShort, changeShort: changeShort, overrideShort: overrideShort, keepAbsent: keepAbsent, expectedDay: expectedDay, uncovered: uncovered, decideDress: decideDress, manualCheckIn: manualCheckIn, effectOf: effectOf, hints: hints, dressIssues: dressIssues, remindBack: remindBack, myMonth: myMonth, liveMonth: liveMonth, endOfDay: endOfDay, excuseAbsence: excuseAbsence,
     syncViolations: syncViolations };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GJAttendance = api;
@@ -3198,10 +3244,13 @@
    */
   function overrideLeave(ctx, actor, input) {
     return ctx.env.withLock(function () {
-      owner(actor);
+      // Owner 12 Dec 2026: Aakash can override the clash rule too (two people of Calls away at the same time).
+      // Varun's restrictions (blackout dates, restricted times) still stop Aakash; only Varun overrides those.
+      if (actor.role !== 'owner' && actor.role !== 'manager') H.fail('FORBIDDEN', 'Only Aakash or Varun can do this.');
       need(input.overrideReason, 'Write the reason for the override.');
       var person = H.find(ctx, 'People', input.forPersonId);
       if (!person) H.fail('NOT_FOUND', 'No such person.');
+      if (person.id === actor.id) H.fail('FORBIDDEN', 'Nobody overrides a rule for his own leave.');
       var dates = (Array.isArray(input.dates) ? input.dates : []).filter(function (d, i, a) { return a.indexOf(d) === i; }).sort();
       if (!dates.length || !/^(full|half)$/.test(input.kind) || !dates.every(Cal.isDate)) H.fail('BLOCKED', 'Pick exact dates.');
       if (dates.some(function (d, i) { return i && Cal.addDays(dates[i - 1], 1) !== d; })) H.fail('BLOCKED', 'Dates in one request must be consecutive.');
@@ -3210,10 +3259,13 @@
       H.assertOpen(ctx, dates);
       var clashOverlap = H.liveLeaves(ctx, person.id).some(function (r) { return r.dates.some(function (d) { return dates.indexOf(d) !== -1; }); });
       if (clashOverlap) H.fail('BLOCKED', 'This person already has a request on one of these dates.');
+      if (actor.role !== 'owner' && Leave.checkRestrictions(person.name, person, dates, H.restrictions(ctx), { kind: input.kind, halfStart: input.halfStart }).violations > 0) {
+        H.fail('BLOCKED', 'These dates fall in a restriction set by Varun. Only Varun can override it.');
+      }
       var row = { id: ctx.env.randomId(), personId: person.id, kind: input.kind, dates: dates, halfStart: input.halfStart || '', reasonCode: input.reasonCode || 'Other',
         reasonText: String(input.reasonText || '').trim(), submittedAt: ctx.now, type: 'Regular', noticeHours: 0, run: dates.length, route: 'override', status: 'Approved',
         approvals: {}, extremeEmergency: false, emergencyNo: 0, penaltyEmergency: false, restrictionViolation: false, enteredBy: actor.id, decidedAt: ctx.now,
-        decidedBy: actor.id, decisionReason: 'Override by Varun: ' + String(input.overrideReason).trim(), history: [{ at: ctx.now, by: actor.id, action: 'override' }],
+        decidedBy: actor.id, decisionReason: 'Override by ' + actor.name + ': ' + String(input.overrideReason).trim(), history: [{ at: ctx.now, by: actor.id, action: 'override' }],
         override: String(input.overrideReason).trim() };
       ctx.db.insert('LeaveRequests', row);
       // The person may already have come in on one of these days: nothing is counted on a full-leave day.
@@ -3221,7 +3273,7 @@
       dates.forEach(function (d) { if (H.hooks.recountDay) H.hooks.recountDay(ctx, person.id, d); });
       H.audit(ctx, actor.id, 'leave.override', row.id, { reason: row.override, dates: dates });
       H.notify(ctx, person.id, 'decision', 'Leave: Approved', H.niceDates(dates), row.id);
-      H.byRole(ctx, 'manager').forEach(function (m) { H.notify(ctx, m.id, 'override', 'Override by Varun', person.name + ': ' + H.niceDates(dates), row.id); });
+      H.byRole(ctx, 'manager').concat(H.byRole(ctx, 'owner')).forEach(function (m) { if (m.id !== actor.id) H.notify(ctx, m.id, 'override', 'Override by ' + actor.name, person.name + ': ' + H.niceDates(dates) + ' \u2014 ' + row.override, row.id); });
       return { id: row.id, status: 'Approved' };
     });
   }
@@ -4439,6 +4491,7 @@
     sendHomeEarly: function (ctx, actor, a) { return Att.sendHomeEarly(ctx, actor, { personIds: a.personIds, reason: a.reason }); },
     undoCheckOut: function (ctx, actor, a) { return Att.undoCheckOut(ctx, actor, a); },
     cancelShort: function (ctx, actor, a) { return Att.cancelShort(ctx, actor, a.id); },
+    overrideShort: function (ctx, actor, a) { return Att.overrideShort(ctx, actor, a); },
     changeShort: function (ctx, actor, a) { return Att.changeShort(ctx, actor, a.id, a.time, a.reason); },
     keepAbsent: function (ctx, actor, a) { return Att.keepAbsent(ctx, actor, a.id); },
     checkOut: function (ctx, actor, a) { return Att.checkOut(ctx, actor, { lat: a.lat, lng: a.lng, accuracy: a.accuracy, photoId: a.photoId }); },

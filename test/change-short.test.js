@@ -105,3 +105,22 @@ test('once the person has left, the time cannot be changed this way', () => {
   w.ok(w.call('2026-12-14', '17:00', 'checkOut', 'pooja', PIC));
   assert.equal(w.call('2026-12-14', '17:05', 'changeShort', 'aakash', { id, time: '17:30' }).code, 'BLOCKED');
 });
+
+test('two people of Calls away together: staff are stopped, Aakash can override (leave and early leaving); Varun is told', () => {
+  const w = world('2026-12-01');
+  w.ok(w.call('2026-12-15', '09:00', 'overrideLeave', 'varun', { forPersonId: 'bhawna', kind: 'full', dates: ['2026-12-18'], reasonCode: 'Personal work', reasonText: 'x', overrideReason: 'setup' }));
+  const staff = w.call('2026-12-15', '10:00', 'submitLeave', 'pooja', lv(['2026-12-18']));
+  assert.equal(staff.ok === true && staff.data.status === 'Approved', false, JSON.stringify(staff));
+  assert.equal(w.call('2026-12-15', '10:01', 'overrideLeave', 'pooja', { forPersonId: 'pooja', kind: 'full', dates: ['2026-12-18'], reasonCode: 'Personal work', reasonText: 'x', overrideReason: 'me' }).code, 'FORBIDDEN');
+  assert.equal(w.call('2026-12-15', '10:01', 'overrideShort', 'pooja', { forPersonId: 'pooja', kind: 'early', date: '2026-12-18', time: '17:30', overrideReason: 'me' }).code, 'FORBIDDEN');
+  const early = w.call('2026-12-15', '10:02', 'requestShort', 'pooja', { kind: 'early', date: '2026-12-18', time: '17:30' });
+  assert.equal(early.ok, false, 'the clash rule stops the staff member');
+  const r = w.ok(w.call('2026-12-15', '10:05', 'overrideShort', 'aakash', { forPersonId: 'pooja', kind: 'early', date: '2026-12-18', time: '17:30', overrideReason: 'Both needed at the bank' }));
+  assert.equal(r.status, 'Approved');
+  assert.equal(w.call('2026-12-15', '10:05', 'overrideShort', 'aakash', { forPersonId: 'pooja', kind: 'early', date: '2026-12-18', time: '17:30', overrideReason: '' }).code, 'REASON');
+  const lr = w.ok(w.call('2026-12-15', '10:06', 'overrideLeave', 'aakash', { forPersonId: 'pooja', kind: 'full', dates: ['2026-12-19'], reasonCode: 'Personal work', reasonText: 'x', overrideReason: 'Wedding' }));
+  assert.equal(lr.status, 'Approved');
+  const toVarun = w.sheet('Notifications').filter(n => n.to === 'varun' && /Override by Aakash/.test(n.title));
+  assert.equal(toVarun.length, 2);
+  assert.ok(w.sheet('Notifications').some(n => n.to === 'pooja' && /Early leaving approved/.test(n.title)));
+});

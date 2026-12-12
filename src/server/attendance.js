@@ -191,6 +191,52 @@
   }
   function niceDay(d) { return d.slice(8) + '-' + d.slice(5, 7); }
   /**
+   * Owner 12 Dec 2026: Aakash or Varun gives someone a late arrival / early leaving that the clash rule
+   * would stop (two people of Calls away at the same time). A written reason is required; it is logged and
+   * the other of the two is told. Staff cannot do this. Varun's restricted times still stop Aakash.
+   * An open request of the same kind that day is replaced; the new one is approved at once.
+   */
+  function overrideShort(ctx, actor, a) {
+    return ctx.env.withLock(function () {
+      boss(actor);
+      var person = H.find(ctx, 'People', a.forPersonId);
+      if (!person || person.role === 'owner') H.fail('NOT_FOUND', 'No such staff member.');
+      if (person.id === actor.id) H.fail('FORBIDDEN', 'Nobody overrides a rule for himself.');
+      var why = String(a.overrideReason || '').trim();
+      if (!why) H.fail('REASON', 'Write the reason for the override.');
+      var date = a.date || H.today(ctx);
+      if (!Cal.isDate(date)) H.fail('BLOCKED', 'Pick an exact date.');
+      if (a.kind !== 'late' && a.kind !== 'early') H.fail('BLOCKED', 'Choose late or early.');
+      if (!Cal.isTime(a.time)) H.fail('BLOCKED', 'Enter the exact time.');
+      if (date < H.today(ctx)) H.fail('BLOCKED', 'This date has passed.');
+      if (date > Cal.addDays(H.today(ctx), 14)) H.fail('BLOCKED', 'Only the next 14 days.');
+      H.assertOpen(ctx, date);
+      var day = expectedDay(ctx, person, date), t = hhmmToMin(a.time);
+      if (day.fullLeave) H.fail('BLOCKED', person.name + ' is on leave that day.');
+      var minutes = a.kind === 'late' ? t - day.start : day.end - t;
+      if (minutes <= 0) H.fail('BLOCKED', a.kind === 'late' ? 'That time is not after the duty start.' : 'That time is not before the duty end.');
+      if (minutes > Minutes.DEFAULTS.halfDayAfterMinutes) H.fail('BLOCKED', 'More than 2 hours is a half day. Use "Override a rule (leave)" with a half day.');
+      if (punchesToday(ctx, person.id, date, a.kind === 'late' ? 'in' : 'out').length) H.fail('BLOCKED', a.kind === 'late' ? person.name + ' has already checked in.' : person.name + ' has already checked out.');
+      if (date === H.today(ctx) && (a.kind === 'late' ? nowMin(ctx) >= t : nowMin(ctx) > t)) H.fail('BLOCKED', 'That time has passed.');
+      if (actor.role !== 'owner') H.assertNotInWindow(ctx, person, date, a.kind === 'late' ? day.start : t, a.kind === 'late' ? t : day.end);
+      ctx.db.rows('ShortRequests').forEach(function (q) {
+        if (q.personId === person.id && q.date === date && q.kind === a.kind && (q.status === 'Pending' || q.status === 'Approved')) ctx.db.update('ShortRequests', q.id, { status: 'Replaced' });
+      });
+      var note = 'Clash rule overridden by ' + actor.name + ': ' + why;
+      var row = { id: ctx.env.randomId(), personId: person.id, date: date, kind: a.kind, time: a.time, submittedAt: ctx.now, status: 'Approved', note: note,
+        decidedAt: ctx.now, decidedBy: actor.id, decisionReason: note };
+      ctx.db.insert('ShortRequests', row);
+      recountDay(ctx, person.id, date);
+      H.audit(ctx, actor.id, 'short.override', row.id, { personId: person.id, kind: a.kind, time: a.time, reason: why });
+      H.notify(ctx, person.id, 'decision', (a.kind === 'late' ? 'Late arrival' : 'Early leaving') + ' approved', niceDay(date) + ', ' + a.time + ' (entered by ' + actor.name + ')', row.id);
+      H.byRole(ctx, 'manager').concat(H.byRole(ctx, 'owner')).forEach(function (m) {
+        if (m.id !== actor.id) H.notify(ctx, m.id, 'override', 'Override by ' + actor.name, person.name + ': ' + (a.kind === 'late' ? 'late till ' : 'leaves at ') + a.time + ', ' + niceDay(date) + ' \u2014 ' + why, row.id);
+      });
+      return { id: row.id, status: 'Approved', minutes: minutes };
+    });
+  }
+
+  /**
    * Owner 12 Dec 2026: Aakash or Varun can change the time of someone's late / early request
    * (waiting or approved), for example when it was approved for the wrong time. Setting the time is
    * their decision, so a waiting request is approved at the new time. The person is told.
@@ -966,7 +1012,7 @@
   }
 
   var api = { requestShort: requestShort, decideShort: decideShort, checkIn: checkIn, checkOut: checkOut, goingOut: goingOut, decideOuting: decideOuting,
-    imBack: imBack, confirmBack: confirmBack, _setDressCheck: function (on) { DRESS_CHECK_ON = !!on; }, _dressCheckOn: function () { return DRESS_CHECK_ON; }, manualCheckOut: manualCheckOut, inShopNow: inShopNow, sendHomeEarly: sendHomeEarly, undoCheckOut: undoCheckOut, undoCheckIn: undoCheckIn, cancelShort: cancelShort, changeShort: changeShort, keepAbsent: keepAbsent, expectedDay: expectedDay, uncovered: uncovered, decideDress: decideDress, manualCheckIn: manualCheckIn, effectOf: effectOf, hints: hints, dressIssues: dressIssues, remindBack: remindBack, myMonth: myMonth, liveMonth: liveMonth, endOfDay: endOfDay, excuseAbsence: excuseAbsence,
+    imBack: imBack, confirmBack: confirmBack, _setDressCheck: function (on) { DRESS_CHECK_ON = !!on; }, _dressCheckOn: function () { return DRESS_CHECK_ON; }, manualCheckOut: manualCheckOut, inShopNow: inShopNow, sendHomeEarly: sendHomeEarly, undoCheckOut: undoCheckOut, undoCheckIn: undoCheckIn, cancelShort: cancelShort, changeShort: changeShort, overrideShort: overrideShort, keepAbsent: keepAbsent, expectedDay: expectedDay, uncovered: uncovered, decideDress: decideDress, manualCheckIn: manualCheckIn, effectOf: effectOf, hints: hints, dressIssues: dressIssues, remindBack: remindBack, myMonth: myMonth, liveMonth: liveMonth, endOfDay: endOfDay, excuseAbsence: excuseAbsence,
     syncViolations: syncViolations };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GJAttendance = api;

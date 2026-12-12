@@ -59,7 +59,7 @@
     var groups = [['Today', [['Today at GJ', 'gj', 'camera'], ['Notifications', 'notes', 'bell']]]];
     if (role !== 'staff') groups = groups.concat([
       ['Attendance', [['Enter a check-in (phone or camera problem)', 'manualin', 'login'], ['Enter a forgotten check-out', 'manualout', 'logout'], ['Fix a check-in or check-out (taken by mistake)', 'fixpunch', 'fix'], ['Send staff home early', 'sendhome', 'home-early'], ['Record a violation / incident', 'incident', 'incident'], ['Violations: remove or put back', 'violations', 'violation', 1], ['Disputes', 'disputes', 'dispute', 1]]],
-      ['Leave', [['Enter leave for a staff member', 'enter', 'enterleave'], ['Staff leaves: cancel or shorten', 'leaves', 'cancelleave'], ['Override a rule (leave)', 'override', 'shield', 1]]],
+      ['Leave', [['Enter leave for a staff member', 'enter', 'enterleave'], ['Staff leaves: cancel or shorten', 'leaves', 'cancelleave'], ['Override the clash rule: leave', 'override', 'shield'], ['Override the clash rule: late / early', 'overrideshort', 'shield']]],
       ['Reports & calendar', [['Calendar', 'calendar', 'calendar'], ['Month report', 'report', 'report']]],
       ['Staff', [['People, duty times and pay', 'people', 'users', 1], ['Phones', 'phones', 'phone', 1]]],
       ['Rules & settings', [['Restrictions (blackout dates)', 'restrictions', 'restrict'], ['Set shop location', 'shop', 'pin'], ['Sunday duty hours', 'sunday', 'sun', 1], ['Clash rules', 'rules', 'rules', 1], ['Shop-closed days', 'closed', 'closed', 1], ['Grace table', 'grace', 'grace', 1]]]]);
@@ -290,7 +290,27 @@
     }).catch(function () {});
   }
   V.enter = function () { leaveFor('Enter leave for staff', 'Use this when the app was down or the person called. Every rule still applies.', 'submitLeave', false); };
-  V.override = function () { leaveFor('Override a rule', 'Only you can do this. It skips the clash and restriction rules, is logged, and shows in the month report.', 'overrideLeave', true); };
+  V.override = function () {
+    leaveFor('Override a rule: leave', state.me.role === 'owner' ? 'Only you and Aakash can do this; staff cannot. It skips the clash and restriction rules, is logged, and shows in the month report.'
+      : 'Only you and Varun can do this; staff cannot. Use it when two people must be away at the same time (for example both from Calls). It skips the clash rule only: Varun’s restrictions still apply. Varun is told, and it shows in the month report.', 'overrideLeave', true);
+  };
+  // Owner 12 Dec 2026: a late arrival / early leaving that the clash rule would stop, entered by Aakash or Varun.
+  V.overrideshort = function () {
+    run(api('incidentItems')).then(function (d) {
+      var who = h('select', {}, d.people.map(function (p) { return h('option', { value: p.id }, p.name); }));
+      var kind = h('select', {}, [h('option', { value: 'early' }, 'Leaving early'), h('option', { value: 'late' }, 'Coming late')]);
+      var day = h('input', { type: 'date', value: A.todayStr() }), at = h('input', { type: 'time' });
+      var over = h('textarea', { placeholder: 'Why both may be away at the same time (required, shown to Varun / Aakash)', maxlength: 300 }), out = h('div', {});
+      show([back(), h('h1', {}, 'Override a rule: late / early'), h('p', { class: 'sub' }, 'Only Aakash and Varun can do this; staff cannot. It gives the time even if someone else from the same team is away then. ' +
+          (state.me.role === 'owner' ? 'It is logged and Aakash is told.' : 'Varun’s restricted times still apply. It is logged and Varun is told.')),
+        h('div', { class: 'card' }, [field('Staff member', who), field('Type', kind), field('Date', day), field('Time (leaves at / arrives by)', at), field('Override reason', over),
+          h('div', { class: 'btns' }, button('Approve with override', 'primary', function () {
+            if (!at.value) { A.toast('Enter the time.'); return; }
+            return run(api('overrideShort', { forPersonId: who.value, kind: kind.value, date: day.value, time: at.value, overrideReason: over.value }))
+              .then(function () { out.replaceChildren(h('div', { class: 'result green' }, 'Approved: ' + who.selectedOptions[0].textContent + (kind.value === 'late' ? ' comes by ' : ' leaves at ') + at.value + '. They are notified.')); });
+          })), out])]);
+    }).catch(function () {});
+  };
 
   // Owner 24 Nov 2026 (from 1 Dec 2026): excuse a late-informed leave. Proof: ill / family emergency informed 1-2 hours before
   // duty with the ORIGINAL proof seen = emergency leave. Accident / real emergency = no violation at all (also for an absence).
@@ -357,7 +377,7 @@
           p.wouldBeDeducted && p.wouldBeDeducted.lines.length ? h('ul', { class: 'list' }, p.wouldBeDeducted.lines.map(function (l) { return h('li', { class: 'muted' }, l); })) : null,
           r.locked ? null : button('Open ' + p.name + '’s month', 'small', function () { A.go('month', { personId: p.personId, month: m, back: function () { open('report', m); } }); })]));
       });
-      if (r.overrides.length) cards.push(h('div', { class: 'card' }, [h('h2', {}, 'Overrides by Varun'), h('ul', { class: 'list' }, r.overrides.map(function (o) { return h('li', {}, (o.name || o.personId) + ': ' + o.dates.join(', ') + ' — ' + o.reason); }))]));
+      if (r.overrides.length) cards.push(h('div', { class: 'card' }, [h('h2', {}, 'Overrides'), h('ul', { class: 'list' }, r.overrides.map(function (o) { return h('li', {}, (o.name || o.personId) + ': ' + o.dates.join(', ') + ' — ' + o.reason); }))]));
       if (r.locked) {
         var who = h('select', {}, r.people.map(function (p) { return h('option', { value: p.personId }, p.name); })), note = h('textarea', { placeholder: 'Correction (a new logged entry; the locked result does not change)' });
         cards.push(h('div', { class: 'card' }, [h('h2', {}, 'Corrections'), r.corrections.length ? h('ul', { class: 'list' }, r.corrections.map(function (c) { return h('li', {}, c.name + ': ' + c.note + ' (' + c.by + ')'); })) : h('p', { class: 'muted' }, 'None.'),

@@ -249,10 +249,13 @@
    */
   function overrideLeave(ctx, actor, input) {
     return ctx.env.withLock(function () {
-      owner(actor);
+      // Owner 12 Dec 2026: Aakash can override the clash rule too (two people of Calls away at the same time).
+      // Varun's restrictions (blackout dates, restricted times) still stop Aakash; only Varun overrides those.
+      if (actor.role !== 'owner' && actor.role !== 'manager') H.fail('FORBIDDEN', 'Only Aakash or Varun can do this.');
       need(input.overrideReason, 'Write the reason for the override.');
       var person = H.find(ctx, 'People', input.forPersonId);
       if (!person) H.fail('NOT_FOUND', 'No such person.');
+      if (person.id === actor.id) H.fail('FORBIDDEN', 'Nobody overrides a rule for his own leave.');
       var dates = (Array.isArray(input.dates) ? input.dates : []).filter(function (d, i, a) { return a.indexOf(d) === i; }).sort();
       if (!dates.length || !/^(full|half)$/.test(input.kind) || !dates.every(Cal.isDate)) H.fail('BLOCKED', 'Pick exact dates.');
       if (dates.some(function (d, i) { return i && Cal.addDays(dates[i - 1], 1) !== d; })) H.fail('BLOCKED', 'Dates in one request must be consecutive.');
@@ -261,10 +264,13 @@
       H.assertOpen(ctx, dates);
       var clashOverlap = H.liveLeaves(ctx, person.id).some(function (r) { return r.dates.some(function (d) { return dates.indexOf(d) !== -1; }); });
       if (clashOverlap) H.fail('BLOCKED', 'This person already has a request on one of these dates.');
+      if (actor.role !== 'owner' && Leave.checkRestrictions(person.name, person, dates, H.restrictions(ctx), { kind: input.kind, halfStart: input.halfStart }).violations > 0) {
+        H.fail('BLOCKED', 'These dates fall in a restriction set by Varun. Only Varun can override it.');
+      }
       var row = { id: ctx.env.randomId(), personId: person.id, kind: input.kind, dates: dates, halfStart: input.halfStart || '', reasonCode: input.reasonCode || 'Other',
         reasonText: String(input.reasonText || '').trim(), submittedAt: ctx.now, type: 'Regular', noticeHours: 0, run: dates.length, route: 'override', status: 'Approved',
         approvals: {}, extremeEmergency: false, emergencyNo: 0, penaltyEmergency: false, restrictionViolation: false, enteredBy: actor.id, decidedAt: ctx.now,
-        decidedBy: actor.id, decisionReason: 'Override by Varun: ' + String(input.overrideReason).trim(), history: [{ at: ctx.now, by: actor.id, action: 'override' }],
+        decidedBy: actor.id, decisionReason: 'Override by ' + actor.name + ': ' + String(input.overrideReason).trim(), history: [{ at: ctx.now, by: actor.id, action: 'override' }],
         override: String(input.overrideReason).trim() };
       ctx.db.insert('LeaveRequests', row);
       // The person may already have come in on one of these days: nothing is counted on a full-leave day.
@@ -272,7 +278,7 @@
       dates.forEach(function (d) { if (H.hooks.recountDay) H.hooks.recountDay(ctx, person.id, d); });
       H.audit(ctx, actor.id, 'leave.override', row.id, { reason: row.override, dates: dates });
       H.notify(ctx, person.id, 'decision', 'Leave: Approved', H.niceDates(dates), row.id);
-      H.byRole(ctx, 'manager').forEach(function (m) { H.notify(ctx, m.id, 'override', 'Override by Varun', person.name + ': ' + H.niceDates(dates), row.id); });
+      H.byRole(ctx, 'manager').concat(H.byRole(ctx, 'owner')).forEach(function (m) { if (m.id !== actor.id) H.notify(ctx, m.id, 'override', 'Override by ' + actor.name, person.name + ': ' + H.niceDates(dates) + ' \u2014 ' + row.override, row.id); });
       return { id: row.id, status: 'Approved' };
     });
   }
