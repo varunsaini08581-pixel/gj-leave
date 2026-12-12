@@ -88,11 +88,11 @@ test('edit: a violation earned by the old version is withdrawn', () => {
   assert.equal(Att.myMonth(c, 'neha', '2026-11').violations.length, 0);
 });
 
-test('override: only Varun, with a written reason; it beats a clash and is logged', () => {
+test('override: Aakash or Varun (owner 12 Dec 2026), never staff, with a written reason; it beats a clash and is logged', () => {
   const s = seed(); const c = s.ctx('2026-11-10', '10:00'); const varun = s.actor('Varun');
   Core.submitLeave(c, s.actor('Vikas'), leave(['2026-11-19']));
   const input = leave(['2026-11-19'], { forPersonId: 'neha', overrideReason: 'Her wedding in the family, agreed in person' });
-  assert.match(code(() => Admin.overrideLeave(c, s.actor('Aakash'), input)), /FORBIDDEN/);
+  assert.match(code(() => Admin.overrideLeave(c, s.actor('Vikas'), input)), /FORBIDDEN/);
   assert.match(code(() => Admin.overrideLeave(c, varun, { ...input, overrideReason: '' })), /REASON/);
   const r = Admin.overrideLeave(c, varun, input);
   assert.equal(r.status, 'Approved');

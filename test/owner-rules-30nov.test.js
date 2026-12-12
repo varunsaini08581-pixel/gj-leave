@@ -74,7 +74,7 @@ test('30 Nov: a "No leave" day: staff cannot send it, Aakash cannot enter it, on
   w.ok(w.call('2026-12-01', '12:00', 'saveRestriction', 'varun', { from: '2026-12-10', to: '2026-12-10', note: 'Audit day', rule: 'no-leave' }));
   assert.equal(w.call('2026-12-01', '12:05', 'submitLeave', 'neha', full(['2026-12-10'])).code, 'BLOCKED');
   assert.equal(w.call('2026-12-01', '12:06', 'submitLeave', 'aakash', Object.assign(full(['2026-12-10']), { forPersonId: 'neha' })).code, 'BLOCKED');
-  assert.equal(w.call('2026-12-01', '12:07', 'overrideLeave', 'aakash', { forPersonId: 'neha', kind: 'full', dates: ['2026-12-10'], overrideReason: 'x' }).code, 'FORBIDDEN');
+  assert.equal(w.call('2026-12-01', '12:07', 'overrideLeave', 'aakash', { forPersonId: 'neha', kind: 'full', dates: ['2026-12-10'], overrideReason: 'x' }).code, 'BLOCKED'); // 12 Dec: Aakash may override a clash, never Varun's restriction
   w.ok(w.call('2026-12-01', '12:08', 'overrideLeave', 'varun', { forPersonId: 'neha', kind: 'full', dates: ['2026-12-10'], overrideReason: 'Wedding in the family' }));
 });
 

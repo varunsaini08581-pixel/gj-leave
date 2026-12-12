@@ -264,7 +264,8 @@
       H.assertOpen(ctx, dates);
       var clashOverlap = H.liveLeaves(ctx, person.id).some(function (r) { return r.dates.some(function (d) { return dates.indexOf(d) !== -1; }); });
       if (clashOverlap) H.fail('BLOCKED', 'This person already has a request on one of these dates.');
-      if (actor.role !== 'owner' && Leave.checkRestrictions(person.name, person, dates, H.restrictions(ctx), { kind: input.kind, halfStart: input.halfStart }).violations > 0) {
+      var restr = actor.role === 'owner' ? null : Leave.checkRestrictions(person.name, person, dates, H.restrictions(ctx), { kind: input.kind, halfStart: input.halfStart });
+      if (restr && (restr.blocked || restr.violations > 0)) {
         H.fail('BLOCKED', 'These dates fall in a restriction set by Varun. Only Varun can override it.');
       }
       var row = { id: ctx.env.randomId(), personId: person.id, kind: input.kind, dates: dates, halfStart: input.halfStart || '', reasonCode: input.reasonCode || 'Other',
