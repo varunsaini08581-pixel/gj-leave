@@ -408,3 +408,5 @@ LIVE 9 Dec 2026 18:30 IST (owner: speed at least 2x): measured the live server: 
 - 2660329: if every push send fails (for example, permission not granted yet), the alerts stay waiting and go out on the next run. Nothing is lost.
 - Pending: the owner has to click Allow for "Connect to an external service" (authorizePush in the editor). After that, run authorizePush; the log should say "Notifications are allowed."
 - Staff: open the app and tap "Turn on notifications" in the popup. On iPhone, Add to Home Screen first.
+- 10:55 the owner gave Allow; authorizePush ran without errors. 11:01 Varun's Android phone registered (FCM). As of 11:08 no push has gone out yet, because no new alert for him has been created since.
+- Executions 10:57–11:00: a single call takes about 0.5–1.3 s. Bursts still show up to 7 parallel doPost calls (11:00:06), so some reads are not batched yet (probably the idle prefetch). Look at this in the daily speed slot.
