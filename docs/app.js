@@ -336,7 +336,12 @@
     for (var i = 0; i < list.length; i++) {
       var el = list[i];
       if (el.type === 'hidden' || el.type === 'file') continue;
-      if (el.tagName === 'SELECT') { for (var j = 0; j < el.options.length; j++) if (el.options[j].selected !== el.options[j].defaultSelected) return true; continue; }
+      if (el.tagName === 'SELECT') {
+        // A list nobody touched shows its first option (or the one marked as chosen): that is not typing.
+        if (!el.multiple) { var def = 0; for (var k = 0; k < el.options.length; k++) if (el.options[k].defaultSelected) def = k; if (el.options.length && el.selectedIndex !== def) return true; continue; }
+        for (var j = 0; j < el.options.length; j++) if (el.options[j].selected !== el.options[j].defaultSelected) return true;
+        continue;
+      }
       if (el.type === 'checkbox' || el.type === 'radio') { if (el.checked !== el.defaultChecked) return true; continue; }
       if ((el.value || '') !== (el.defaultValue || '')) return true;
     }
@@ -704,10 +709,13 @@
     send.disabled = true;
     function dates() { var out = []; for (var d = from.value; d && d <= (f.kind === 'half' ? from.value : to.value) && out.length < 62; d = addDays(d, 1)) out.push(d); return out; }
     function input() { return { editId: editId || undefined, kind: f.kind, dates: dates(), halfStart: f.kind === 'half' ? half.value : '', reasonCode: reason.value, reasonText: text.value, extremeEmergency: f.extremeEmergency }; }
-    var timer, seq = 0, touched = false;
-    function preview() {
+    var timer, seq = 0, touched = false, keptDraw = !!(state.cachePass && state.cachePass === state.gen);
+    function preview(now) {
       clearTimeout(timer);
       timer = setTimeout(function () {
+        // Speed: the copy of this screen drawn from the kept data is replaced at once by the fresh one; its own
+        // preview would be a wasted server request (its answer could only fill a screen that is gone).
+        if (keptDraw || !document.body.contains(result)) return;
         var my = ++seq;
         api('previewLeave', input()).then(function (p) {
           if (my !== seq) return;
@@ -729,12 +737,12 @@
           result.replaceChildren.apply(result, kids);
           send.disabled = p.decision === 'blocked';
         }).catch(function () {});
-      }, 350);
+      }, now ? 0 : 350); // the first preview of a fresh screen is asked at once (no typing to wait for)
     }
-    function drawSeg() {
+    function drawSeg(now) {
       seg.replaceChildren(h('button', { class: f.kind === 'full' ? 'on' : '', type: 'button', onclick: function () { f.kind = 'full'; drawSeg(); } }, 'Full day(s)'),
         h('button', { class: f.kind === 'half' ? 'on' : '', type: 'button', onclick: function () { f.kind = 'half'; drawSeg(); } }, 'Half day'));
-      toWrap.hidden = f.kind === 'half'; halfWrap.hidden = f.kind !== 'half'; if (typeof dayLabel !== 'undefined' && dayLabel) dayLabel.textContent = f.kind === 'half' ? 'Date' : 'First day'; preview();
+      toWrap.hidden = f.kind === 'half'; halfWrap.hidden = f.kind !== 'half'; if (typeof dayLabel !== 'undefined' && dayLabel) dayLabel.textContent = f.kind === 'half' ? 'Date' : 'First day'; preview(now === true);
     }
     from.addEventListener('change', function () { if (to.value < from.value) to.value = from.value; preview(); });
     [to, half].forEach(function (el) { el.addEventListener('change', preview); });
@@ -748,7 +756,7 @@
       restr,
       h('div', { class: 'card' }, [editBar, seg, h('div', { class: 'grid2' }, [h('div', {}, [dayLabel, from]), toWrap, halfWrap]), h('label', {}, 'Reason'), reason, h('div', { style: 'height:8px' }), text, result, h('div', { class: 'btns' }, send)]),
       mine]);
-    drawSeg();
+    drawSeg(true);
     api('myRestrictions').then(function (list) {
       if (list.length) restr.replaceChildren(h('div', { class: 'card', style: 'border-color:#f6d9a8;background:#fffaf1' }, [h('h2', {}, [I('restrict', 18), 'Restricted dates']), h('ul', { class: 'list' }, list.map(function (r) {
         return h('li', {}, [h('strong', {}, niceDate(r.from) + (r.to !== r.from ? ' – ' + niceDate(r.to) : '')), ' · ' + r.note, h('div', { class: 'faint' }, r.fromTime ? 'Nobody may be away ' + r.fromTime + '\u2013' + r.toTime : r.rule === 'no-leave' ? 'No leave' : 'Leave counts as 1 violation')]);
