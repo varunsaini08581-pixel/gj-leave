@@ -150,7 +150,10 @@
   var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   function niceDate(d) { return (+d.slice(8)) + ' ' + MON[+d.slice(5, 7) - 1]; }
   function niceDates(ds) { return ds.length === 1 ? niceDate(ds[0]) : niceDate(ds[0]) + ' – ' + niceDate(ds[ds.length - 1]) + ' (' + ds.length + ' days)'; }
-  function todayStr() { return ist(Date.now()).toISOString().slice(0, 10); }
+  // Bug fix (15 Dec 2026): "now" on this phone follows the server's clock (state.offset, set from every "me" answer).
+  // A phone whose clock or date is wrong no longer opens the wrong month, offers the wrong dates or hides the dispute button.
+  function nowMs() { return Date.now() + (state.offset || 0); }
+  function todayStr() { return ist(nowMs()).toISOString().slice(0, 10); }
   function addDays(d, n) { return new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10); }
   function statusChip(status, waitingFor) {
     var c = status === 'Approved' || status === 'Recorded' ? 'green' : /^Rejected|^Absent/.test(status) ? 'red' : status === 'Cancelled' ? 'blue' : /^Special/.test(status) ? 'violet' : 'amber';
@@ -434,14 +437,22 @@
   }
   // After Today is on screen and the phone is idle, My month is fetched once so that it opens at once.
   // After Today is on screen and the phone is idle, the other main screens are fetched once, so that they open at once.
+  // Speed (15 Dec 2026): work that waits for an idle phone runs in ONE idle moment, so the reads it asks for (the
+  // progress card on Today and the other screens' prefetch) reach the server as one request instead of two.
+  var idleList = null;
+  function whenIdle(fn) {
+    if (idleList) { idleList.push(fn); return; }
+    idleList = [fn];
+    var later = window.requestIdleCallback || function (f) { return setTimeout(f, 200); };
+    later(function () { var l = idleList; idleList = null; l.forEach(function (f) { try { f(); } catch (e) { setTimeout(function () { throw e; }); } }); }, { timeout: 1500 });
+  }
   var prefetching = {};
   function prefetch() {
     if (state.cachePass || !state.me) return;
     var who = state.me.id, list = state.me.role === 'staff'
       ? [['myMonth', { month: todayStr().slice(0, 7) }], ['myLeaves', {}], ['myRestrictions', {}]]
       : [['approvals', {}], ['myMonth', { month: todayStr().slice(0, 7) }], ['myLeaves', {}], ['myRestrictions', {}]];
-    var later = window.requestIdleCallback || function (f) { return setTimeout(f, 800); };
-    later(function () {
+    whenIdle(function () {
       list.forEach(function (x) {
         var key = keyOf(x[0], x[1]), hit = kept().v[key];
         if (prefetching[key] || (hit && Date.now() - hit.at < 120000)) return;
@@ -450,7 +461,7 @@
           .then(function (res) { prefetching[key] = false; if (res && res.ok && state.me && state.me.id === who) keep(key, res.data); }, function () { prefetching[key] = false; });
       });
       if (state.me && state.me.id === who && state.me.role !== 'staff') refreshUsed(who);
-    }, { timeout: 3000 });
+    });
   }
   // Speed (Aakash / Varun): the More screens this person has opened before (their copy is on this phone) are
   // fetched again while the phone is idle when that copy is 12 h old or more, at most 3 at a time, so the first visit
@@ -823,7 +834,7 @@
           var li = h('li', {}, h('strong', {}, niceDate(v.date) + ': ' + (v.label || RULE_TEXT[v.rule] || v.rule.replace('manual:', 'Recorded by Aakash: '))));
           if (v.note) li.appendChild(h('div', { class: 'muted' }, 'Note: ' + v.note));
           if (v.disputeState) li.appendChild(h('div', { class: 'muted' }, 'Dispute: ' + v.disputeState));
-          else if (!personId && Date.now() - v.createdAt < 86400000) {
+          else if (!personId && nowMs() - v.createdAt < 86400000) {
             var why = h('input', { placeholder: 'Why do you dispute it?', maxlength: 200, style: 'margin-top:8px' });
             li.appendChild(why);
             li.appendChild(h('div', { class: 'btns' }, button('Dispute (within 24 hours)', 'small', function () { return run(api('disputeViolation', { id: v.id, text: why.value }), 'Sent to Varun.').then(function () { VIEWS.month(arg); }); })));
@@ -1001,7 +1012,7 @@
   }
   window.GJAvatar = avatar;
   window.GJApp = { twoPass: twoPass, skeleton: skeleton, avatar: avatar, I: I, h: h, show: show, toast: toast, api: api, run: run, button: button, confirmButton: confirmButton, whenOf: whenOf, state: state, VIEWS: VIEWS, go: go, drawTabs: drawTabs,
-    niceDate: niceDate, niceDates: niceDates, timeOf: timeOf, todayStr: todayStr, addDays: addDays, statusChip: statusChip, MON: MON, RULE_TEXT: RULE_TEXT, position: position, shiftMonth: shiftMonth };
+    niceDate: niceDate, niceDates: niceDates, timeOf: timeOf, todayStr: todayStr, addDays: addDays, statusChip: statusChip, MON: MON, RULE_TEXT: RULE_TEXT, position: position, shiftMonth: shiftMonth, whenIdle: whenIdle };
   try { if (navigator.serviceWorker && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js'); } catch (e) { /* the app works without it */ }
   function boot() {
     if (state.session.deviceToken) start();

@@ -29,7 +29,8 @@
     if (!state.me || state.me.role !== 'staff') return;
     slot.appendChild(h('div', { class: 'card prog-mini' }, h('div', { class: 'skel', style: 'height:58px' })));
     // After the screen is painted and the browser is idle: the progress never competes with Today.
-    var later = window.requestIdleCallback || function (f) { return setTimeout(f, 200); };
+    // Same idle moment as the other screens' prefetch: both reads go to the server as one request.
+    var later = A.whenIdle || window.requestIdleCallback || function (f) { return setTimeout(f, 200); };
     later(function () { fill(slot); }, { timeout: 1500 });
   }
   function fill(slot) {

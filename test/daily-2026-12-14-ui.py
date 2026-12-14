@@ -34,9 +34,10 @@ async def one(p, port, width, who):
     res['sendEnabled'] = await page.evaluate("!Array.from(document.querySelectorAll('#app button')).find(b=>/Send request/.test(b.textContent)).disabled")
     # Bug 14 Dec: the Apply screen stayed on the kept copy (an untouched reason list counted as "typing", so the fresh
     # copy was dropped). A request entered elsewhere (here straight on the server) must show after one wait.
+    # (15 Dec: never a Sunday, where a colleague's roster Sunday blocks the leave by the clash rule.)
     await page.click('#tabs >> text=More'); await page.wait_for_timeout(1000); await page.click('#tabs >> text=Apply'); await page.wait_for_timeout(2500)
     before = 'MY REQUESTS' in (await page.evaluate("document.querySelector('#app').innerText")).upper()
-    await page.evaluate("""()=>{var s=JSON.parse(localStorage.getItem('gjleave.demo'));var d=new Date(Date.now()+19800000+12*86400000).toISOString().slice(0,10);
+    await page.evaluate("""()=>{var s=JSON.parse(localStorage.getItem('gjleave.demo'));var t=new Date(Date.now()+19800000+12*86400000);if(t.getUTCDay()===0)t=new Date(+t+86400000);var d=t.toISOString().slice(0,10);
       return GJMock.handle({action:'submitLeave',clientVersion:999,personId:s.personId,deviceToken:s.deviceToken,args:{kind:'full',dates:[d],reasonCode:'Family function',reasonText:'Wedding'}})}""")
     await page.click('#tabs >> text=More'); await page.wait_for_timeout(1000); await page.click('#tabs >> text=Apply'); await page.wait_for_timeout(2500)
     res['freshList'] = {'before': before, 'after': 'MY REQUESTS' in (await page.evaluate("document.querySelector('#app').innerText")).upper()}
