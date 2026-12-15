@@ -20,7 +20,7 @@
   function board(ctx, actor) {
     boss(actor);
     var date = H.today(ctx), now = istMin(ctx.now);
-    return { date: date, people: staff(ctx).map(function (p) {
+    return { date: date, closed: !!H.closedSet(ctx)[date], people: staff(ctx).map(function (p) {
       var punches = ctx.db.rows('Punches').filter(function (x) { return x.personId === p.id && x.date === date; });
       var pin = punches.filter(function (x) { return x.kind === 'in'; })[0], pout = punches.filter(function (x) { return x.kind === 'out'; })[0];
       var leave = ctx.db.rows('LeaveRequests').filter(function (r) { return r.personId === p.id && (r.status === 'Approved' || r.status === 'Recorded') && r.dates.indexOf(date) !== -1; })[0];

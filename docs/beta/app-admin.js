@@ -19,8 +19,16 @@
   function prevMonth(m) { var y = +m.slice(0, 4), n = +m.slice(5) - 1; if (n < 1) { n = 12; y -= 1; } return y + '-' + (n < 10 ? '0' + n : n); }
   function nextMonth(m) { var y = +m.slice(0, 4), n = +m.slice(5) + 1; if (n > 12) { n = 1; y += 1; } return y + '-' + (n < 10 ? '0' + n : n); }
   function monthName(m) { return A.MON[+m.slice(5) - 1] + ' ' + m.slice(0, 4); }
+  /** Another month / day of the same screen. The tap answers at once, like a tab: from the copy kept on this phone, or the
+      grey loading page, then the server's fresh answer. (Before 16 Dec 2026 nothing moved until the server had answered,
+      and with two quick taps an earlier answer could arrive last and stay on screen.) */
+  function turn(fn, arg) {
+    state.gen += 1; show(A.skeleton ? A.skeleton() : h('p', { class: 'muted' }, 'Loading…')); state.loading = true;
+    state.reload = function () { turn(fn, arg); };
+    (A.twoPass || function (f) { f(); })(function () { fn(arg); });
+  }
   function monthNav(m, fn) {
-    return h('div', { class: 'month-nav' }, [button('‹ ' + monthName(prevMonth(m)), 'tiny', function () { fn(prevMonth(m)); }), h('span', { class: 'm' }, monthName(m)), button(monthName(nextMonth(m)) + ' ›', 'tiny', function () { fn(nextMonth(m)); })]);
+    return h('div', { class: 'month-nav' }, [button('‹ ' + monthName(prevMonth(m)), 'tiny', function () { turn(fn, prevMonth(m)); }), h('span', { class: 'm' }, monthName(m)), button(monthName(nextMonth(m)) + ' ›', 'tiny', function () { turn(fn, nextMonth(m)); })]);
   }
 
   // A photo is fetched through the API (private Drive folder), never by a public link.
@@ -59,7 +67,7 @@
     var groups = [['Today', [['Today at GJ', 'gj', 'camera'], ['Notifications', 'notes', 'bell']]]];
     if (role !== 'staff') groups = groups.concat([
       ['Attendance', [['Enter a check-in (phone or camera problem)', 'manualin', 'login'], ['Enter a forgotten check-out', 'manualout', 'logout'], ['Fix a check-in or check-out (taken by mistake)', 'fixpunch', 'fix'], ['Send staff home early', 'sendhome', 'home-early'], ['Record a violation / incident', 'incident', 'incident'], ['Violations: remove or put back', 'violations', 'violation', 1], ['Disputes', 'disputes', 'dispute', 1]]],
-      ['Leave', [['Enter leave for a staff member', 'enter', 'enterleave'], ['Staff leaves: cancel or shorten', 'leaves', 'cancelleave'], ['Override a rule (leave)', 'override', 'shield', 1]]],
+      ['Leave', [['Enter leave for a staff member', 'enter', 'enterleave'], ['Staff leaves: cancel or shorten', 'leaves', 'cancelleave'], ['Override the clash rule: leave', 'override', 'shield'], ['Override the clash rule: late / early', 'overrideshort', 'shield']]],
       ['Reports & calendar', [['Calendar', 'calendar', 'calendar'], ['Month report', 'report', 'report']]],
       ['Staff', [['People, duty times and pay', 'people', 'users', 1], ['Phones', 'phones', 'phone', 1]]],
       ['Rules & settings', [['Restrictions (blackout dates)', 'restrictions', 'restrict'], ['Set shop location', 'shop', 'pin'], ['Sunday duty hours', 'sunday', 'sun', 1], ['Clash rules', 'rules', 'rules', 1], ['Shop-closed days', 'closed', 'closed', 1], ['Grace table', 'grace', 'grace', 1]]]]);
@@ -74,21 +82,31 @@
   };
 
   // ---------- board on the Today tab (Aakash / Varun) ----------
+  /** What the board says about a person. On a shop-closed day nobody is "late" (nothing is counted that day); a person who
+      came in on a roster Sunday off is in the shop, not away. An older server does not send "closed": there, "late" with
+      0 late minutes happens on a closed day only. */
+  function boardState(p, closed) {
+    if (p.checkInAt) return p.state !== 'Roster off' ? p.state : p.checkOutAt ? 'Checked out' : p.outSince ? 'Out right now' : 'In';
+    if (p.state === 'Not in yet – late' && (closed || !p.lateMinutes) || closed && p.state === 'Not in yet') return 'Shop closed';
+    return p.state;
+  }
   window.GJBoard = function () {
     var card = h('div', { class: 'card' }, [h('h2', {}, [I('store', 18), 'Shop today']), h('div', { class: 'skel', style: 'height:56px' }), h('div', { class: 'skel', style: 'height:56px;margin-top:8px' })]);
     api('board').then(function (b) {
-      var cls = { 'In': 'green', 'On leave': 'blue', 'Roster off': 'blue', 'Checked out': 'blue', 'Out right now': 'amber', 'Not in yet': 'amber', 'Not in yet – late': 'red' };
-      var cnt = function (f) { return b.people.filter(f).length; };
+      var cls = { 'In': 'green', 'On leave': 'blue', 'Roster off': 'blue', 'Shop closed': 'blue', 'Checked out': 'blue', 'Out right now': 'amber', 'Not in yet': 'amber', 'Not in yet – late': 'red' };
+      var people = b.people.map(function (p) { return Object.assign({}, p, { state: boardState(p, b.closed), rosterOff: p.state === 'Roster off' && !!p.checkInAt }); });
+      var cnt = function (f) { return people.filter(f).length; };
       var sum = h('div', { class: 'board-sum' }, [
         h('div', { class: 'good' }, [h('b', {}, String(cnt(function (p) { return p.state === 'In'; }))), 'In']),
         h('div', { class: 'warnv' }, [h('b', {}, String(cnt(function (p) { return p.state === 'Out right now' || p.state === 'Not in yet'; }))), 'Not in']),
         h('div', { class: 'bad' }, [h('b', {}, String(cnt(function (p) { return p.state.indexOf('late') !== -1 || (p.lateMinutes > 10 && p.checkInAt); }))), 'Late']),
-        h('div', {}, [h('b', {}, String(cnt(function (p) { return p.state === 'On leave' || p.state === 'Roster off'; }))), 'Away'])]);
-      card.replaceChildren(h('h2', {}, [I('store', 18), 'Shop today']), sum, h('ul', { class: 'list' }, b.people.map(function (p) {
+        h('div', {}, [h('b', {}, String(cnt(function (p) { return p.state === 'On leave' || p.state === 'Roster off' || p.state === 'Shop closed'; }))), 'Away'])]);
+      card.replaceChildren(h('h2', {}, [I('store', 18), 'Shop today']), sum, h('ul', { class: 'list' }, people.map(function (p) {
         var detail = p.checkInAt ? 'In ' + A.timeOf(p.checkInAt) + (p.lateMinutes > 10 ? ' · ' + dur(p.lateMinutes) + ' late' : '') + (p.checkOutAt ? ' · out ' + A.timeOf(p.checkOutAt) : '')
           : p.state.indexOf('late') !== -1 ? dur(p.lateMinutes) + ' past ' + p.dutyStart : 'Duty ' + p.dutyStart;
         if (p.outSince) detail += ' · out since ' + A.timeOf(p.outSince);
         if (p.halfDay) detail += ' · half day from ' + p.halfDay;
+        if (p.rosterOff) detail += ' · roster Sunday off';
         if (p.flag) detail += ' · flag: ' + p.flag.replace(/-/g, ' ');
         return h('li', {}, h('div', { class: 'item' }, [window.GJAvatar ? window.GJAvatar(p.name) : null, h('div', { class: 'grow' }, [h('div', { class: 'row' }, [h('strong', {}, p.name), h('span', { class: 'chip ' + (cls[p.state] || 'amber') }, p.state)]), h('div', { class: 'faint' }, p.group + ' · ' + detail)])]));
       })));
@@ -104,8 +122,8 @@
       if (boss) {
         var today = A.todayStr();
         var pick = h('input', { type: 'date', value: day || '', max: today || undefined, style: 'max-width:170px' });
-        pick.addEventListener('change', function () { if (pick.value) V.gj(pick.value); });
-        nav = h('div', { class: 'card' }, [h('label', {}, 'Show another day'), h('div', { class: 'btns', style: 'align-items:center' }, [pick, day ? button('Today', 'small', function () { V.gj(); }) : null])]);
+        pick.addEventListener('change', function () { if (pick.value) turn(V.gj, pick.value); });
+        nav = h('div', { class: 'card' }, [h('label', {}, 'Show another day'), h('div', { class: 'btns', style: 'align-items:center' }, [pick, day ? button('Today', 'small', function () { turn(V.gj); }) : null])]);
       }
       var title = day ? 'Check-ins on ' + A.niceDate(day) : 'Today at GJ';
       show([back(), h('h1', {}, title), h('p', { class: 'sub' }, boss ? 'Check-in and check-out photos. Tap a photo to open it in full size.' : 'Today’s check-ins, visible to everyone.'), nav,
@@ -214,7 +232,7 @@
       var prev = A.shiftMonth ? A.shiftMonth(month, -1) : null, next = A.shiftMonth ? A.shiftMonth(month, 1) : null;
       var live = list.filter(function (v) { return !v.removed; }).length;
       var cards = [back(), h('h1', {}, 'Violations'), h('p', { class: 'sub' }, (A.MON ? A.MON[+month.slice(5) - 1] + ' ' + month.slice(0, 4) : month) + ': ' + live + ' active, ' + (list.length - live) + ' removed. Remove one given by mistake; a removed one never comes back by itself.')];
-      if (prev) cards.push(h('div', { class: 'btns' }, [button('Previous month', 'small', function () { V.violations(prev); }), next && next <= A.todayStr().slice(0, 7) ? button('Next month', 'small', function () { V.violations(next); }) : null]));
+      if (prev) cards.push(h('div', { class: 'btns' }, [button('Previous month', 'small', function () { turn(V.violations, prev); }), next && next <= A.todayStr().slice(0, 7) ? button('Next month', 'small', function () { turn(V.violations, next); }) : null]));
       list.forEach(function (v) {
         var note = h('input', { placeholder: v.removed ? 'Why is it put back? (required)' : 'Why is it removed? (required)', maxlength: 200 });
         cards.push(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('strong', {}, v.name + ' · ' + A.niceDate(v.date)), h('span', { class: 'chip ' + (v.removed ? 'blue' : 'red') }, v.removed ? 'Removed' : 'Active')]),
@@ -290,7 +308,27 @@
     }).catch(function () {});
   }
   V.enter = function () { leaveFor('Enter leave for staff', 'Use this when the app was down or the person called. Every rule still applies.', 'submitLeave', false); };
-  V.override = function () { leaveFor('Override a rule', 'Only you can do this. It skips the clash and restriction rules, is logged, and shows in the month report.', 'overrideLeave', true); };
+  V.override = function () {
+    leaveFor('Override a rule: leave', state.me.role === 'owner' ? 'Only you and Aakash can do this; staff cannot. It skips the clash and restriction rules, is logged, and shows in the month report.'
+      : 'Only you and Varun can do this; staff cannot. Use it when two people must be away at the same time (for example both from Calls). It skips the clash rule only: Varun’s restrictions still apply. Varun is told, and it shows in the month report.', 'overrideLeave', true);
+  };
+  // Owner 12 Dec 2026: a late arrival / early leaving that the clash rule would stop, entered by Aakash or Varun.
+  V.overrideshort = function () {
+    run(api('incidentItems')).then(function (d) {
+      var who = h('select', {}, d.people.map(function (p) { return h('option', { value: p.id }, p.name); }));
+      var kind = h('select', {}, [h('option', { value: 'early' }, 'Leaving early'), h('option', { value: 'late' }, 'Coming late')]);
+      var day = h('input', { type: 'date', value: A.todayStr() }), at = h('input', { type: 'time' });
+      var over = h('textarea', { placeholder: 'Why both may be away at the same time (required, shown to Varun / Aakash)', maxlength: 300 }), out = h('div', {});
+      show([back(), h('h1', {}, 'Override a rule: late / early'), h('p', { class: 'sub' }, 'Only Aakash and Varun can do this; staff cannot. It gives the time even if someone else from the same team is away then. ' +
+          (state.me.role === 'owner' ? 'It is logged and Aakash is told.' : 'Varun’s restricted times still apply. It is logged and Varun is told.')),
+        h('div', { class: 'card' }, [field('Staff member', who), field('Type', kind), field('Date', day), field('Time (leaves at / arrives by)', at), field('Override reason', over),
+          h('div', { class: 'btns' }, button('Approve with override', 'primary', function () {
+            if (!at.value) { A.toast('Enter the time.'); return; }
+            return run(api('overrideShort', { forPersonId: who.value, kind: kind.value, date: day.value, time: at.value, overrideReason: over.value }))
+              .then(function () { out.replaceChildren(h('div', { class: 'result green' }, 'Approved: ' + who.selectedOptions[0].textContent + (kind.value === 'late' ? ' comes by ' : ' leaves at ') + at.value + '. They are notified.')); });
+          })), out])]);
+    }).catch(function () {});
+  };
 
   // Owner 24 Nov 2026 (from 1 Dec 2026): excuse a late-informed leave. Proof: ill / family emergency informed 1-2 hours before
   // duty with the ORIGINAL proof seen = emergency leave. Accident / real emergency = no violation at all (also for an absence).
@@ -357,7 +395,7 @@
           p.wouldBeDeducted && p.wouldBeDeducted.lines.length ? h('ul', { class: 'list' }, p.wouldBeDeducted.lines.map(function (l) { return h('li', { class: 'muted' }, l); })) : null,
           r.locked ? null : button('Open ' + p.name + '’s month', 'small', function () { A.go('month', { personId: p.personId, month: m, back: function () { open('report', m); } }); })]));
       });
-      if (r.overrides.length) cards.push(h('div', { class: 'card' }, [h('h2', {}, 'Overrides by Varun'), h('ul', { class: 'list' }, r.overrides.map(function (o) { return h('li', {}, (o.name || o.personId) + ': ' + o.dates.join(', ') + ' — ' + o.reason); }))]));
+      if (r.overrides.length) cards.push(h('div', { class: 'card' }, [h('h2', {}, 'Overrides'), h('ul', { class: 'list' }, r.overrides.map(function (o) { return h('li', {}, (o.name || o.personId) + ': ' + o.dates.join(', ') + ' — ' + o.reason); }))]));
       if (r.locked) {
         var who = h('select', {}, r.people.map(function (p) { return h('option', { value: p.personId }, p.name); })), note = h('textarea', { placeholder: 'Correction (a new logged entry; the locked result does not change)' });
         cards.push(h('div', { class: 'card' }, [h('h2', {}, 'Corrections'), r.corrections.length ? h('ul', { class: 'list' }, r.corrections.map(function (c) { return h('li', {}, c.name + ': ' + c.note + ' (' + c.by + ')'); })) : h('p', { class: 'muted' }, 'None.'),

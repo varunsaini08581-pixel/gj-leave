@@ -1,12 +1,49 @@
 /* GJ Leave & Attendance - service worker.
-   1. Offline message only: nothing of the app is kept here. Every file always comes fresh from the network, so an
-      old copy can never be served. When there is no network at all, the phone shows a short page instead of the
-      browser's own error page.
+   1. Offline message: when there is no network at all, the phone shows a short page instead of the browser's own
+      error page. The page itself (index.html) always comes from the network, so a new release is seen at once.
    2. Phone notifications (owner, 12 Dec 2026): a push carries no text. On a push this worker asks the server for
-      the person's newest alerts and shows them. Tapping the notification opens the app. */
+      the person's newest alerts and shows them. Tapping the notification opens the app.
+   3. Speed (16 Dec 2026): the app's own files whose address carries the hash of their content (app.js?v=...) are kept
+      on the phone and not asked again. A file is kept only after its content was checked against that hash, so an old
+      or half-published copy can never be kept; a new release has new addresses. No personal data is kept here. */
 self.addEventListener('install', function () { self.skipWaiting(); });
 self.addEventListener('activate', function (e) { e.waitUntil(self.clients.claim()); });
+// ---------- the app's own files (address = hash of the content) ----------
+var FILES = 'gj-leave-files';
+function hashOf(buf) {
+  return crypto.subtle.digest('SHA-256', buf).then(function (d) {
+    return Array.prototype.map.call(new Uint8Array(d), function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+  });
+}
+/** Keeps a file only when its content is exactly what its address says; earlier versions of that file go. */
+function keepFile(url, res) {
+  var v = new URL(url).searchParams.get('v'), path = new URL(url).pathname;
+  return res.clone().arrayBuffer().then(hashOf).then(function (hash) {
+    if (hash.slice(0, v.length) !== v) return;
+    return caches.open(FILES).then(function (c) {
+      return c.put(url, res).then(function () { return c.keys(); }).then(function (all) {
+        return Promise.all(all.filter(function (r) { return r.url !== url && new URL(r.url).pathname === path; }).map(function (r) { return c.delete(r); }));
+      });
+    });
+  }).catch(function () { /* only a speed-up */ });
+}
+function isHashedFile(req) {
+  if (req.method !== 'GET') return false;
+  var u = new URL(req.url);
+  return u.origin === self.location.origin && /\.(js|css)$/.test(u.pathname) && /^\?v=[0-9a-f]{10}$/.test(u.search);
+}
+function hashedFile(e) {
+  return caches.open(FILES).then(function (c) { return c.match(e.request.url); }).catch(function () { return null; }).then(function (hit) {
+    if (hit) return hit;
+    return fetch(e.request).then(function (res) {
+      if (res.status === 200 && res.type === 'basic') e.waitUntil(keepFile(e.request.url, res.clone()));
+      return res;
+    });
+  });
+}
+
 self.addEventListener('fetch', function (e) {
+  if (isHashedFile(e.request)) { e.respondWith(hashedFile(e)); return; }
   if (e.request.mode !== 'navigate') return;
   e.respondWith(fetch(e.request).catch(function () {
     return new Response('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GJ Leave &amp; Attendance</title>' +
