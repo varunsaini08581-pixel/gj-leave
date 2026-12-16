@@ -148,6 +148,8 @@ a { color: var(--blue-ink); }
 .action.open { border-color: #b9ccff; box-shadow: 0 0 0 3px rgba(37, 99, 235, .10); }
 .pending-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line-2); }
 .pending-row:first-of-type { border-top: 0; }
+/* An action the server has accepted: greyed until the fresh copy of the screen arrives. */
+.settled { opacity: .5; pointer-events: none; transition: opacity .15s; }
 .pending-row .grow { flex: 1; min-width: 0; font-size: 14.5px; }
 
 /* ---------- expandable ---------- */

@@ -102,7 +102,7 @@
       if (b.disabled) return;
       if (!armed) { armed = true; b.textContent = typeof question === 'function' ? question() : question; clearTimeout(timer); timer = setTimeout(function () { armed = false; b.textContent = label; }, 6000); return; }
       clearTimeout(timer); armed = false; b.textContent = label; b.disabled = true;
-      Promise.resolve().then(fn).catch(function (e) { if (!(e && e.code)) toast('Something went wrong on this screen. Please try again.', true); }).then(function () { b.disabled = false; });
+      Promise.resolve().then(function () { tapped = b; return fn(); }).catch(function (e) { if (!(e && e.code)) toast('Something went wrong on this screen. Please try again.', true); }).then(function () { b.disabled = false; });
     });
     return b;
   }
@@ -274,7 +274,9 @@
       if (res.ok && !read && !quiet && !KEEP[action] && window.GJPushUI) window.GJPushUI.afterWrite();
       if (read && gen !== state.gen) return NEVER; // the person is on another screen now
       if (res.ok) return res.data;
-      if (res.code === 'AUTH') { state.me = null; viewLogin(); }
+      // The server has closed this sign-in (phone replaced or taken back, PIN reset, person left): the copies kept on this phone go
+      // too, as at "Sign out". Before 17 Dec 2026 they stayed up to 24 h and were shown again at every opening.
+      if (res.code === 'AUTH') { if (state.session.deviceToken === body.deviceToken) forgetAll(); state.me = null; viewLogin(); }
       if (res.code === 'UPDATE') {
         // One reload fetches the new files. If the same old files come back, stop and say so: never a reload loop.
         if (once('gjleave.reloaded')) location.replace(location.origin + location.pathname + '?u=' + Date.now());
@@ -293,11 +295,22 @@
     var gen = state.gen;
     return promise.then(function (d) { if (okText) toast(okText); return gen === state.gen ? d : NEVER; }, function (e) { if (e.code !== 'AUTH') toast(e.message, true); throw e; });
   }
+  // Speed + bug fix (17 Dec 2026): after the server has accepted an action, the screen is read again (a second server wait,
+  // about 1.6 s). Until then the old card stayed as it was with working buttons, as if nothing had happened, and a second tap
+  // could only fail. Now the card of the tapped button is marked as done at once. Only the screen: the server decides everything.
+  var tapped = null;
+  function settle(btn) {
+    var card = btn && btn.closest ? btn.closest('.pending-row') || btn.closest('.card') : null;
+    if (!card || !card.classList) return;
+    card.classList.add('settled'); card.setAttribute('inert', ''); // replaced by the fresh copy; nothing in it can be tapped meanwhile
+  }
+  /** Used as run(...).then(redraw(VIEWS.x)): called while the tap is handled, so it knows which button it was. */
+  function redraw(view) { var btn = tapped; return function () { settle(btn); view(); }; }
   function busy(btn, fn) {
     return function () {
       if (btn.disabled) return;
       btn.disabled = true;
-      Promise.resolve().then(fn).catch(function (e) { if (!(e && e.code)) toast('Something went wrong on this screen. Please try again.', true); }).then(function () { btn.disabled = false; });
+      Promise.resolve().then(function () { tapped = btn; return fn(); }).catch(function (e) { if (!(e && e.code)) toast('Something went wrong on this screen. Please try again.', true); }).then(function () { btn.disabled = false; });
     };
   }
   function button(label, cls, fn) { var b = h('button', { class: cls || '', type: 'button' }, label); b.addEventListener('click', busy(b, fn)); return b; }
@@ -334,11 +347,11 @@
   // A form that holds anything the person entered is never redrawn under them, also after the keyboard was closed.
   function typing() {
     if (typeof document.querySelectorAll !== 'function') { var a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName || '') && (a.value || '') !== ''; }
-    if (document.querySelector('[data-changed]')) return true; // a switch that is not an input (late / early)
+    if ([].some.call(document.querySelectorAll('[data-changed]'), function (x) { return !(x.closest && x.closest('.settled')); })) return true; // a switch that is not an input (late / early)
     var list = document.querySelectorAll('input, textarea, select');
     for (var i = 0; i < list.length; i++) {
       var el = list[i];
-      if (el.type === 'hidden' || el.type === 'file') continue;
+      if (el.type === 'hidden' || el.type === 'file' || (el.closest && el.closest('.settled'))) continue; // (settled: already sent)
       if (el.tagName === 'SELECT') {
         // A list nobody touched shows its first option (or the one marked as chosen): that is not typing.
         if (!el.multiple) { var def = 0; for (var k = 0; k < el.options.length; k++) if (el.options[k].defaultSelected) def = k; if (el.options.length && el.selectedIndex !== def) return true; continue; }
@@ -494,6 +507,12 @@
   // The big attendance card: what the person must do now (check in / check out), with the same rules as before.
   function heroCard(t) {
     var c = h('div', { class: 'hero' });
+    // The server's own answer to the check-in / check-out (its time) is shown at once; the whole screen follows with the next read.
+    function punched(kind, res) {
+      if (!res || !res.at || !c.parentNode || !c.parentNode.replaceChild) return;
+      var now = {}; Object.keys(t).forEach(function (k) { now[k] = t[k]; }); now[kind] = { at: res.at };
+      c.parentNode.replaceChild(heroCard(now), c);
+    }
     if (!t.checkIn) {
       c.appendChild(h('div', { class: 'label' }, [I('clock', 15), 'Attendance']));
       c.appendChild(h('div', { class: 'state' }, 'Not checked in yet'));
@@ -502,13 +521,14 @@
       if (state.shot && !(state.shotFor && state.shotFor.id === state.me.id && state.shotFor.date === t.date)) { state.shot = null; state.shotFor = null; }
       if (state.shot) c.appendChild(h('div', { class: 'warn' }, ['Your photo is saved on this phone but was not sent. ', button('Send again', 'primary', function () {
         var shot = state.shot;
-        return run(api('checkIn', shot), 'Checked in.').then(function () { state.shot = null; VIEWS.home(); });
+        return run(api('checkIn', shot), 'Checked in.').then(function (res) { state.shot = null; punched('checkIn', res); VIEWS.home(); });
       })]));
       var inBtn = button('Check in', 'light xl', function () {
         var sendShot = function (shot) {
           return run(api('checkIn', shot), 'Checked in.').then(function (res) {
             state.shot = null;
             if (res.flag) toast('Checked in. Flag: ' + res.flag.replace(/-/g, ' '), true);
+            punched('checkIn', res);
             VIEWS.home();
           }, function (e) {
             // The photo is kept: it can be sent again without taking it once more.
@@ -536,6 +556,7 @@
       return run(api('checkOut', shot), 'Checked out.').then(function (res) {
         state.outShot = null;
         if (res && res.flag) toast('Checked out. Flag: ' + res.flag.replace(/-/g, ' '), true);
+        punched('checkOut', res);
         VIEWS.home();
       }, function (e) {
         if (e.code === 'NET' || e.code === 'SERVER' || e.code === 'ERROR') { state.outShot = shot; state.outShotFor = { id: state.me.id, date: t.date }; VIEWS.home(); }
@@ -585,7 +606,7 @@
       h('label', {}, q.kind === 'late' ? 'New arrival time' : 'New leaving time'), at, h('label', {}, 'Reason'), why,
       h('div', { class: 'btns' }, button('Save new time', 'good', function () {
         if (!at.value) { toast('Enter the time.'); return; }
-        return run(api('changeShort', { id: q.id, time: at.value, reason: why.value }), 'Time changed to ' + at.value + '. ' + q.name + ' is notified.').then(VIEWS.approve);
+        return run(api('changeShort', { id: q.id, time: at.value, reason: why.value }), 'Time changed to ' + at.value + '. ' + q.name + ' is notified.').then(redraw(VIEWS.approve));
       }))]);
   }
   // Late / early and going out: two buttons; the form opens only when the person needs it. Open requests stay in sight.
@@ -604,7 +625,7 @@
       pend.push(h('div', { class: 'pending-row' }, [h('span', { class: 'icon-tile ' + (q.kind === 'late' ? 'amber' : 'violet') }, I(q.kind === 'late' ? 'late' : 'sunset', 20)),
         h('div', { class: 'grow' }, [h('div', {}, h('strong', {}, (q.date && q.date !== t.date ? niceDate(q.date) + ': ' : '') + (q.kind === 'late' ? 'Arriving at ' : 'Leaving at ') + q.time)),
           h('span', { class: 'chip ' + cls }, q.status === 'Pending' ? 'Pending with Aakash' : q.status), q.decisionReason ? h('div', { class: 'faint' }, q.decisionReason) : null]),
-        q.status !== 'Rejected' ? confirmButton('Cancel', 'tiny', 'Tap again to cancel', function () { return run(api('cancelShort', { id: q.id }), 'Cancelled.').then(VIEWS.home); }) : null]));
+        q.status !== 'Rejected' ? confirmButton('Cancel', 'tiny', 'Tap again to cancel', function () { return run(api('cancelShort', { id: q.id }), 'Cancelled.').then(redraw(VIEWS.home)); }) : null]));
     });
     if (pend.length) box.appendChild(h('div', { class: 'card' }, [h('h2', {}, [I('list', 18), 'Your requests'])].concat(pend)));
     var actions = [];
@@ -650,7 +671,7 @@
       var eff = h('div', {});
       mins.addEventListener('input', function () { effectInto(eff, { kind: 'out', minutes: +mins.value }); });
       c.appendChild(h('label', {}, 'Reason')); c.appendChild(reason); c.appendChild(h('label', {}, 'Minutes you need')); c.appendChild(mins); c.appendChild(eff);
-      var ask = button('Ask Aakash', 'primary', function () { return run(api('goingOut', { reason: reason.value, expectedMinutes: +mins.value }), 'Sent to Aakash.').then(function () { state.openPanel = ''; VIEWS.home(); }); });
+      var ask = button('Ask Aakash', 'primary', function () { var next = redraw(VIEWS.home); return run(api('goingOut', { reason: reason.value, expectedMinutes: +mins.value }), 'Sent to Aakash.').then(function () { state.openPanel = ''; next(); }); });
       withIcon(ask, 'home-early', 18);
       c.appendChild(h('div', { class: 'btns' }, ask));
       return c;
@@ -664,7 +685,7 @@
     } else if (o.status === 'Approved') {
       body.appendChild(h('div', {}, h('strong', {}, 'Out since ' + timeOf(o.approvedAt) + ' – still open')));
       body.appendChild(h('span', { class: 'chip blue' }, 'Approved'));
-      var back = button('I’m back', 'primary', function () { return run(api('imBack', { id: o.id })).then(function (r) { toast('Back. ' + r.minutes + ' min.'); VIEWS.home(); }); });
+      var back = button('I’m back', 'primary', function () { var next = redraw(VIEWS.home); return run(api('imBack', { id: o.id })).then(function (r) { toast('Back. ' + r.minutes + ' min.'); next(); }); });
       return h('div', {}, [row, back]);
     } else {
       body.appendChild(h('div', {}, h('strong', {}, 'Out ' + timeOf(o.approvedAt) + '–' + timeOf(o.backAt) + ' = ' + o.minutes + ' min')));
@@ -698,7 +719,8 @@
     c.appendChild(h('div', { class: 'grid2' }, [h('div', {}, [h('label', {}, 'Date'), date]), h('div', {}, [h('label', {}, 'Exact time'), time])]));
     c.appendChild(eff2);
     var ask = button('Ask Aakash', 'primary', function () {
-      return run(api('requestShort', { kind: kind, date: date.value, time: time.value })).then(function (r) { toast(r.repeated ? 'This request was already sent.' : 'Sent to Aakash.'); state.openPanel = ''; VIEWS.home(); });
+      var next = redraw(VIEWS.home);
+      return run(api('requestShort', { kind: kind, date: date.value, time: time.value })).then(function (r) { toast(r.repeated ? 'This request was already sent.' : 'Sent to Aakash.'); state.openPanel = ''; next(); });
     });
     withIcon(ask, 'home-early', 18);
     c.appendChild(h('div', { class: 'btns' }, ask));
@@ -747,7 +769,12 @@
             h('div', { class: 'bar' + (p.quota.total > 5 ? ' over' : '') }, h('span', { style: 'width:' + Math.min(100, p.quota.total / 5 * 100) + '%' }))]));
           result.replaceChildren.apply(result, kids);
           send.disabled = p.decision === 'blocked';
-        }).catch(function () {});
+        }).catch(function (e) {
+          // Bug fix (17 Dec 2026): no connection left "Send request" grey with no word why, or the result of the dates chosen before.
+          if (my !== seq || !e || e.code === 'AUTH' || e.code === 'UPDATE' || !document.body.contains(result)) return;
+          send.disabled = true;
+          result.replaceChildren(h('div', { class: 'warn' }, ['This request could not be checked. ' + (e.message || 'Check the connection.') + ' ', button('Check again', 'small', function () { preview(true); })]));
+        });
       }, now ? 0 : 350); // the first preview of a fresh screen is asked at once (no typing to wait for)
     }
     function drawSeg(now) {
@@ -871,8 +898,8 @@
       if (!state.badge && !(a.outNow || []).length) cards.push(h('div', { class: 'card' }, h('div', { class: 'empty' }, [I('ok', 34), h('b', {}, 'All clear'), h('div', {}, 'New requests appear here and on the badge below.')])));
       function decide(label, okFn, noFn) {
         var why = h('input', { placeholder: 'Reason (required to reject)', maxlength: 120 });
-        return h('div', { style: 'margin-top:12px' }, [why, h('div', { class: 'btns' }, [button(label || 'Approve', 'good', function () { return okFn(why.value).then(VIEWS.approve); }),
-          noFn ? button('Reject', 'danger', function () { return noFn(why.value).then(VIEWS.approve); }) : null])]);
+        return h('div', { style: 'margin-top:12px' }, [why, h('div', { class: 'btns' }, [button(label || 'Approve', 'good', function () { return okFn(why.value).then(redraw(VIEWS.approve)); }),
+          noFn ? button('Reject', 'danger', function () { return noFn(why.value).then(redraw(VIEWS.approve)); }) : null])]);
       }
       function head(name, kind, chip) { return h('div', { class: 'req-head' }, [avatar(name), h('div', { class: 'grow' }, [h('strong', { class: 't' }, name), h('div', { class: 's' }, kind)]), chip]); }
       a.leaves.forEach(function (r) {
@@ -912,36 +939,36 @@
           cards.push(h('div', { class: 'card' }, [head(o.name, 'Back from going out', h('span', { class: 'chip blue' }, o.minutes + ' min')),
             h('div', { class: 'req-main' }, h('strong', {}, 'Out ' + timeOf(o.approvedAt) + '–' + timeOf(o.backAt))),
             h('details', { class: 'more-info' }, [h('summary', {}, 'Correct the back time (only if wrong)'), fix]),
-            h('div', { class: 'btns' }, button('Confirm back', 'good', function () { return run(api('confirmBack', { id: o.id, correctedTime: fix.value || undefined }), 'Confirmed.').then(VIEWS.approve); }))]));
+            h('div', { class: 'btns' }, button('Confirm back', 'good', function () { return run(api('confirmBack', { id: o.id, correctedTime: fix.value || undefined }), 'Confirmed.').then(redraw(VIEWS.approve)); }))]));
         }
       });
       (a.outNow || []).forEach(function (o) {
         var at = h('input', { type: 'time' });
         cards.push(h('div', { class: 'card' }, [head(o.name, 'Is out right now', h('span', { class: 'chip amber' }, 'Since ' + timeOf(o.approvedAt))),
           h('div', { class: 'req-main' }, [h('strong', {}, o.reason), ' · about ' + o.expectedMinutes + ' min']), h('label', {}, 'If the person forgot to tap I’m back: time they returned'), at,
-          h('div', { class: 'btns' }, button('Close this outing', '', function () { return run(api('confirmBack', { id: o.id, correctedTime: at.value }), 'Closed.').then(VIEWS.approve); }))]));
+          h('div', { class: 'btns' }, button('Close this outing', '', function () { return run(api('confirmBack', { id: o.id, correctedTime: at.value }), 'Closed.').then(redraw(VIEWS.approve)); }))]));
       });
       (a.dress || []).forEach(function (d) {
         cards.push(h('div', { class: 'card' }, [head(d.name, 'Dress check', h('span', { class: 'chip amber' }, 'Possible issue')),
           h('div', { class: 'req-main' }, niceDate(d.date) + ': ' + d.issues.join(', ') + (d.belt === 'issue' ? ' (hint: belt not seen)' : '')), h('p', { class: 'muted' }, 'The app only flags. Look at the photo and decide.'),
           window.GJPhoto ? window.GJPhoto(d.photoId) : null,
-          h('div', { class: 'btns' }, [button('Confirm', 'danger', function () { return run(api('decideDress', { id: d.id, confirm: true })).then(function (r) { toast(r.result === 'violation' ? 'Violation recorded.' : 'Noted, within grace.'); VIEWS.approve(); }); }),
-            button('Dismiss', 'good', function () { return run(api('decideDress', { id: d.id, confirm: false }), 'Dismissed.').then(VIEWS.approve); })])]));
+          h('div', { class: 'btns' }, [button('Confirm', 'danger', function () { var next = redraw(VIEWS.approve); return run(api('decideDress', { id: d.id, confirm: true })).then(function (r) { toast(r.result === 'violation' ? 'Violation recorded.' : 'Noted, within grace.'); next(); }); }),
+            button('Dismiss', 'good', function () { return run(api('decideDress', { id: d.id, confirm: false }), 'Dismissed.').then(redraw(VIEWS.approve)); })])]));
       });
       a.absences.forEach(function (r) {
         var why = h('input', { placeholder: 'Reason (required to excuse or take back)', maxlength: 120 });
         cards.push(h('div', { class: 'card' }, [head(r.name, 'Absent with no request', h('span', { class: 'chip red' }, 'Absent – unannounced')), h('div', { class: 'req-main' }, h('strong', {}, niceDates(r.dates) + ' · 1 violation recorded')), why,
-          h('div', { class: 'btns' }, [button('Humanitarian – excused', '', function () { return run(api('excuseAbsence', { id: r.id, reason: why.value }), 'Excused.').then(VIEWS.approve); }),
-            button('Keep as absent', '', function () { return run(api('keepAbsent', { id: r.id }), 'Kept as absent.').then(VIEWS.approve); }),
-            button('Was at work: take back', '', function () { return run(api('cancelLeave', { id: r.id, reason: why.value }), 'Absence taken back. Enter the check-in under More.').then(VIEWS.approve); })]),
+          h('div', { class: 'btns' }, [button('Humanitarian – excused', '', function () { return run(api('excuseAbsence', { id: r.id, reason: why.value }), 'Excused.').then(redraw(VIEWS.approve)); }),
+            button('Keep as absent', '', function () { return run(api('keepAbsent', { id: r.id }), 'Kept as absent.').then(redraw(VIEWS.approve)); }),
+            button('Was at work: take back', '', function () { return run(api('cancelLeave', { id: r.id, reason: why.value }), 'Absence taken back. Enter the check-in under More.').then(redraw(VIEWS.approve)); })]),
           h('p', { class: 'faint', style: 'margin-top:8px' }, 'Excused: the violation goes, the day stays a leave day. Taken back: the person was at work (phone or app problem); write the reason above.')]));
       });
       a.devices.forEach(function (d) {
         cards.push(h('div', { class: 'card' }, [head(d.name, 'New phone', h('span', { class: 'chip amber' }, 'Pending')), h('p', { class: 'muted', style: 'margin-top:8px' }, [I('phone', 15), ' ' + d.label]),
           d.ownerRecovery ? h('div', { class: 'warn' }, 'The owner is signing in on a new phone and cannot approve it himself. Approve only after he confirms it to you in person or by a call. His old phone stops working.') : null,
           d.askedAgainAt ? h('div', { class: 'warn' }, 'This sign-in was repeated at ' + timeOf(d.askedAgainAt) + '. The request now belongs to the phone that asked last. Check with ' + d.name + ' before you approve.') : null,
-          h('div', { class: 'btns' }, [button('Approve phone', 'good', function () { return run(api('decideDevice', { id: d.id, approve: true }), 'Phone approved.').then(VIEWS.approve); }),
-            d.ownerRecovery ? null : button('Reject', 'danger', function () { return run(api('decideDevice', { id: d.id, approve: false }), 'Rejected.').then(VIEWS.approve); })])]));
+          h('div', { class: 'btns' }, [button('Approve phone', 'good', function () { return run(api('decideDevice', { id: d.id, approve: true }), 'Phone approved.').then(redraw(VIEWS.approve)); }),
+            d.ownerRecovery ? null : button('Reject', 'danger', function () { return run(api('decideDevice', { id: d.id, approve: false }), 'Rejected.').then(redraw(VIEWS.approve)); })])]));
       });
       show(cards);
     }).catch(function () {});
@@ -958,9 +985,13 @@
     if (window.GJMenu) cards.push(window.GJMenu());
     if (me.role === 'owner') {
       var sel = h('select', {}, h('option', { value: '' }, 'Choose a person')), out = h('div', {});
-      api('names').then(function (l) { l.forEach(function (p) { sel.appendChild(h('option', { value: p.id }, p.name)); }); });
+      // Speed (17 Dec 2026): the list of names is asked for only when this part is opened, not at every visit of More.
+      var asked = false, names = function () {
+        if (asked) return; asked = true;
+        api('names').then(function (l) { l.forEach(function (p) { sel.appendChild(h('option', { value: p.id }, p.name)); }); }, function (e) { asked = false; toast(e.message, true); });
+      };
       cards.push(h('div', { class: 'section-title' }, 'Account'));
-      cards.push(h('details', { class: 'acc' }, [h('summary', {}, [h('span', { class: 'icon-tile' }, I('key', 20)), h('span', { class: 'grow' }, ['Set a PIN', h('span', { class: 's' }, 'Owner only · shown once')]), I('down', 20, 'chev')]),
+      cards.push(h('details', { class: 'acc', ontoggle: names }, [h('summary', {}, [h('span', { class: 'icon-tile' }, I('key', 20)), h('span', { class: 'grow' }, ['Set a PIN', h('span', { class: 's' }, 'Owner only · shown once')]), I('down', 20, 'chev')]),
         h('div', { class: 'body' }, [h('p', { class: 'muted' }, 'A new PIN is made here and shown once. Send it from your own WhatsApp.'), sel,
         h('div', { class: 'btns' }, confirmButton('Create new PIN', 'primary', function () { return sel.value ? 'Tap again: ' + sel.options[sel.selectedIndex].text + '’s old PIN will stop working' : 'Choose a person first'; }, function () {
           if (!sel.value) return Promise.resolve();

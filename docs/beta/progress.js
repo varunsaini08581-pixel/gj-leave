@@ -11,6 +11,9 @@
   /** One request at a time; the answer is kept for 5 minutes (the Today screen refreshes often). */
   function load(force) {
     if (!force && cache && Date.now() - cacheAt < TTL && cache.who === state.me.id) return Promise.resolve(cache.data);
+    // While a screen is first drawn from the copy kept on this phone, the "answer" is that copy, or nothing at all. It must never be
+    // taken for the request under way: without a kept copy the screen then waited for ever (Aakash / Varun, 17 Dec 2026).
+    if (state.cachePass && state.cachePass === state.gen) return api('progress');
     if (inflight) return inflight;
     var who = state.me.id;
     inflight = api('progress').then(function (d) { cache = { who: who, data: d }; cacheAt = Date.now(); inflight = null; return d; }, function (e) { inflight = null; throw e; });
@@ -47,8 +50,13 @@
 
   function backBtn() { return A.button('‹ Back', 'tiny back', function () { A.go('more'); }); }
 
+  /** Draws only while the person is still on the screen that asked: a late answer must not paint over another tab. */
+  function here() { var g = state.gen; return function () { return g === state.gen; }; }
+
   A.VIEWS.progressMe = function () {
+    var still = here();
     load(true).then(function (d) {
+      if (!still()) return;
       var me = d.me;
       if (!me) { A.VIEWS.progressTeam(); return; }
       var dots = h('div', { class: 'dots' }, me.last14.map(function (k) { return h('span', { class: 'pd ' + k, title: k }); }));
@@ -76,11 +84,13 @@
           h('li', {}, 'Weekly offs, approved leave and shop-closed days never break a streak.'),
           h('li', {}, 'Others see your level, XP, streak and badges only.')])]),
         A.button('See team progress', '', function () { open('team'); })]);
-    }).catch(function (e) { if (e && e.code === 'AUTH') return; A.show([backBtn(), h('h1', {}, 'Progress'), h('div', { class: 'card' }, h('div', { class: 'empty' }, [I('info', 30), h('b', {}, 'Not available right now'), h('div', {}, (e && e.message) || 'Please try again in a minute.')]))]); });
+    }).catch(function (e) { if (!still() || (e && e.code === 'AUTH')) return; A.show([backBtn(), h('h1', {}, 'Progress'), h('div', { class: 'card' }, h('div', { class: 'empty' }, [I('info', 30), h('b', {}, 'Not available right now'), h('div', {}, (e && e.message) || 'Please try again in a minute.')]))]); });
   };
 
   A.VIEWS.progressTeam = function () {
+    var still = here();
     load(true).then(function (d) {
+      if (!still()) return;
       A.show([backBtn(), h('h1', {}, 'Team progress'), h('p', { class: 'sub' }, 'Levels and badges come from attendance only.'),
         h('div', { class: 'card' }, d.team.length ? h('ul', { class: 'list' }, d.team.map(function (t) {
           var mine = state.me && t.id === state.me.id;
@@ -90,7 +100,7 @@
               t.badges.length ? h('div', { class: 'mini-badges' }, t.badges.map(function (b) { return h('span', { title: b, 'aria-label': b }, I(NAME_ICON[b] || 'award', 14)); }).concat(h('em', {}, t.badges.length + (t.badges.length === 1 ? ' badge' : ' badges')))) : null]),
             streakChip(t.streak)]));
         })) : h('div', { class: 'empty' }, [I('trophy', 34), h('b', {}, 'Nothing yet'), h('div', {}, 'Progress starts with the first check-ins.')]))]);
-    }).catch(function (e) { if (e && e.code === 'AUTH') return; A.show([backBtn(), h('h1', {}, 'Progress'), h('div', { class: 'card' }, h('div', { class: 'empty' }, [I('info', 30), h('b', {}, 'Not available right now'), h('div', {}, (e && e.message) || 'Please try again in a minute.')]))]); });
+    }).catch(function (e) { if (!still() || (e && e.code === 'AUTH')) return; A.show([backBtn(), h('h1', {}, 'Progress'), h('div', { class: 'card' }, h('div', { class: 'empty' }, [I('info', 30), h('b', {}, 'Not available right now'), h('div', {}, (e && e.message) || 'Please try again in a minute.')]))]); });
   };
 
   window.GJProgress = { mini: mini, open: open, load: load };
