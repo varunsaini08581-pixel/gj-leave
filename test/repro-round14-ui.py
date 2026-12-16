@@ -102,7 +102,7 @@ def ue(p):
     b, pg, url = page(p)
     login(pg, url, 'aakash')
     for x in ['vikas', 'raunak']: other(pg, x, 'submitLeave', LEAVE)
-    PH = {'photo': 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAEB', 'thumb': 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAEB'}
+    PH = {'photo': 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAEB', 'thumb': 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAEB', 'lat': 29.15, 'lng': 75.72, 'accuracy': 10}
     other(pg, 'neha', 'checkIn', PH); other(pg, 'neha', 'goingOut', {'reason': 'Bank', 'expectedMinutes': 30})
     other(pg, 'bhawna', 'checkIn', PH); other(pg, 'bhawna', 'requestShort', {'kind': 'early', 'time': '18:00'})
     tab(pg, 'Approvals'); pg.wait_for_selector('button:has-text("Reject")')

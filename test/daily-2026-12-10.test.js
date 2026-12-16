@@ -1,5 +1,6 @@
 require('./out-photo.js');
 // Daily run 10 Dec 2026: a staff member editing a Sunday leave is judged by Sunday duty hours (same as Cancel).
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');

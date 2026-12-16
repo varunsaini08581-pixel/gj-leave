@@ -3,6 +3,7 @@ require('./out-photo.js');
 // for the reason given in round8.md under the same number. Extracted from the big simulations so each stands alone.
 // Everything goes through Api.handle on the Sheet store with the cache, the way doPost does, and Jobs.run for the timed jobs.
 // Run: node --test /home/claude/findings/repro-round8.test.js
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');

@@ -3,6 +3,7 @@ require('./out-photo.js');
 // Every test states what must hold and FAILS on the code as reviewed, for the reason in its name.
 // Harness copied from /home/claude/gj-leave/test/round13.test.js (Api.handle on the Sheet store with the read cache, Jobs.run).
 // Run: node --test /home/claude/findings/repro-round15.test.js
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');

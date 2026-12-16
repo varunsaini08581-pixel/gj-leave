@@ -3,6 +3,7 @@ require('./out-photo.js');
 // Every test here is written to FAIL on the current code, for the reason given in its name and message.
 // Run: node --test /home/claude/findings/repro-round6.test.js
 // Nothing under /home/claude/gj-leave is written by this file (it never runs tools/build.js).
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

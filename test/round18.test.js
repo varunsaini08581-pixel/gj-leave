@@ -3,6 +3,7 @@
 // Run: node --test /home/claude/findings/repro-round18.test.js
 // The phone-app tests (U...) drive docs/ with python3 + Playwright in demo mode on 127.0.0.1 (repro-round18-ui.py)
 // and are skipped when Playwright is missing. Nothing inside /home/claude/gj-leave is written.
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');

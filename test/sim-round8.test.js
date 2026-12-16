@@ -14,6 +14,7 @@ require('./out-photo.js');
 //   - month: on Aakash's leave day (14 Nov) Varun is not told about Harsh's going-out request        -> R8-3
 //   - a missed check-in, a lock across a month end, a dispute-removed emergency violation,
 //     cancelling the rest of a leave while still away, retries, "1 more = violation"               -> R8-1, R8-2, R8-4, R8-5, R8-8, R8-11
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');

@@ -1,4 +1,5 @@
 // Features added while fixing rounds 1-3: recorded phone call, forgotten check-out, removing a phone, PIN locks.
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Core = require('../src/server/core.js');

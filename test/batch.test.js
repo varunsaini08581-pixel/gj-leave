@@ -1,4 +1,5 @@
 // Speed 12 Dec 2026: several reads in one request ('batch') answer exactly what the single calls answer; nothing else goes through it.
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');

@@ -1,4 +1,5 @@
 // Owner 12 Dec 2026: Aakash / Varun can change the time of a late / early request (Pooja approved for 17:00 by mistake).
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');

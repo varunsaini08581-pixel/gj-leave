@@ -504,6 +504,21 @@
   }
   // Today's duty hours from the server (Sunday hours on a Sunday). An older server does not send them: the person's usual hours.
   function dutyOf(t) { var d = t && t.duty; return d && /^\d\d:\d\d$/.test(d.start) && /^\d\d:\d\d$/.test(d.end) ? d : { start: state.me.dutyStart, end: state.me.dutyEnd }; }
+  // Owner 17 Dec 2026: no check-in and no check-out without the phone's location. The location is asked for
+  // BEFORE the camera opens; without it the step does not go on, and the card says why and how to turn it on.
+  function locationOff(what, denied) {
+    return h('div', { class: 'dlv-box off' }, [h('div', { class: 'dlv-t' }, 'Location is off. ' + what + ' is not allowed without location.'),
+      h('div', { class: 'dlv-s' }, denied ? 'Allow it: phone Settings › Apps › Chrome (or this app) › Permissions › Location › Allow. Then tap ' + what + ' again.'
+        : 'Turn on Location (GPS) in the phone\'s quick settings, wait a few seconds, then tap ' + what + ' again.')]);
+  }
+  function needLocation(box, what) {
+    if (DEMO) return Promise.resolve();
+    return new Promise(function (ok, no) {
+      var fail = function (denied) { box.replaceChildren(locationOff(what, denied)); var e = new Error('Location is off. ' + what + ' is not allowed without location.'); e.code = 'LOCATION'; no(e); };
+      if (!navigator.geolocation) return fail(false);
+      navigator.geolocation.getCurrentPosition(function () { box.replaceChildren(); ok(); }, function (err) { fail(!!err && err.code === 1); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 });
+    });
+  }
   // The big attendance card: what the person must do now (check in / check out), with the same rules as before.
   function heroCard(t) {
     var c = h('div', { class: 'hero' });
@@ -528,6 +543,7 @@
       })]));
       var inBtn = button('Check in', 'light xl', function () {
         var sendShot = function (shot) {
+          if (DEMO && shot && typeof shot.lat !== 'number') { shot.lat = 29.15; shot.lng = 75.72; shot.accuracy = 20; } // demo on a laptop: no GPS
           return run(api('checkIn', shot), 'Checked in.').then(function (res) {
             state.shot = null;
             if (res.flag && res.flag !== 'delivery') toast('Checked in. Flag: ' + res.flag.replace(/-/g, ' '), true);
@@ -536,13 +552,14 @@
           }, function (e) {
             // The photo is kept: it can be sent again without taking it once more.
             if (e.code === 'NET' || e.code === 'SERVER' || e.code === 'ERROR') { state.shot = shot; state.shotFor = { id: state.me.id, date: t.date }; VIEWS.home(); }
-            var why = window.GJDeliveryUI && window.GJDeliveryUI.locationError(e); if (why) locBox.replaceChildren(why);
+            if (e.code === 'LOCATION') locBox.replaceChildren(locationOff('Check-in', false));
             throw e;
           });
         };
-        state.camera = true;
+        return needLocation(locBox, 'Check-in').then(function () { state.camera = true;
         return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: onDelivery ? null : state.me.shopPoint,
           demo: DEMO, dressCheck: false }) /* owner 30 Nov 2026: automatic dress check off */.then(function (shot) { state.camera = false; return sendShot(shot); }, function (e) { state.camera = false; toast(e.message, true); throw e; });
+        }, function (e) { toast(e.message, true); throw e; });
       });
       withIcon(inBtn, 'camera', 22);
       c.appendChild(inBtn);
@@ -557,7 +574,9 @@
     var nowMin = (function () { var d = ist(Date.now() + (state.offset || 0)); return d.getUTCHours() * 60 + d.getUTCMinutes(); })();
     var dutyEnd = dutyOf(t).end, endMin = +dutyEnd.slice(0, 2) * 60 + +dutyEnd.slice(3), earlyBy = endMin - nowMin;
     // Owner, 25 Nov 2026: the check-out needs a photo too, taken in the shop like the check-in photo.
+    var outLoc = h('div', {});
     var sendOut = function (shot) {
+      if (DEMO && shot && typeof shot.lat !== 'number') { shot.lat = 29.15; shot.lng = 75.72; shot.accuracy = 20; } // demo on a laptop: no GPS
       return run(api('checkOut', shot), 'Checked out.').then(function (res) {
         state.outShot = null;
         if (res && res.flag && res.flag !== 'delivery') toast('Checked out. Flag: ' + res.flag.replace(/-/g, ' '), true);
@@ -565,13 +584,15 @@
         VIEWS.home();
       }, function (e) {
         if (e.code === 'NET' || e.code === 'SERVER' || e.code === 'ERROR') { state.outShot = shot; state.outShotFor = { id: state.me.id, date: t.date }; VIEWS.home(); }
+        if (e.code === 'LOCATION') outLoc.replaceChildren(locationOff('Check-out', false));
         throw e;
       });
     };
     var doOut = function () {
-      state.camera = true;
+      return needLocation(outLoc, 'Check-out').then(function () { state.camera = true;
       return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: deliveryDay ? null : state.me.shopPoint,
         demo: DEMO, dressCheck: false, label: 'Check-out' }).then(function (shot) { state.camera = false; return sendOut(shot); }, function (e) { state.camera = false; toast(e.message, true); throw e; });
+      }, function (e) { toast(e.message, true); throw e; });
     };
     if (state.outShot && !(state.outShotFor && state.outShotFor.id === state.me.id && state.outShotFor.date === t.date)) { state.outShot = null; state.outShotFor = null; }
     if (state.outShot) c.appendChild(h('div', { class: 'warn' }, ['Your check-out photo is saved on this phone but was not sent. ', button('Send again', 'primary', function () { return sendOut(state.outShot); })]));
@@ -581,6 +602,7 @@
     var outBtn = earlyBy > 0
       ? confirmButton('Check out', 'outline xl', deliveryDay ? 'Tap again to end your delivery day (time short of your duty hours is cut)' : 'Duty ends at ' + dutyEnd + '. Tap again to check out ' + (earlyBy >= 60 ? Math.floor(earlyBy / 60) + ' h ' + (earlyBy % 60) + ' min' : earlyBy + ' min') + ' early', doOut)
       : button('Check out', 'light xl', doOut);
+    c.appendChild(outLoc);
     c.appendChild(outBtn);
     if (earlyBy > 0) c.appendChild(h('div', { class: 'note' }, 'Check out only when you leave for the day. A wrong check-out can be taken back only by Aakash.'));
     return c;

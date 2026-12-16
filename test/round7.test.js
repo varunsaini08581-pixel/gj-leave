@@ -2,6 +2,7 @@ require('./out-photo.js');
 // Round 7 (EDGE CASES) reproducers. Each test states the behaviour the handoff asks for and FAILS on the
 // current code. Nothing under /home/claude/gj-leave is written (tools/build.js is never run).
 // Driven through Api.handle on the Sheet store over a fake grid, the way doPost runs it.
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const R = __dirname + '/../';

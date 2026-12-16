@@ -1,6 +1,7 @@
 require('./out-photo.js');
 // Round 20 reproducers, commit 4f73a0b. Every test FAILS on the reviewed code for the reason in its name.
 // Harness copied from /home/claude/gj-leave/test/round19.test.js. Run: node --test /home/claude/findings/repro-round20.test.js
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');

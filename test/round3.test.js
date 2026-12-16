@@ -2,6 +2,7 @@
 require('../src/server/attendance.js')._setDressCheck(true);
 // Round 3 reproducers: concurrency, dates, data storage.
 // Every test here is written to FAIL on the current code. Run: node --test /home/claude/findings/repro-round3.test.js
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const SRC = __dirname + '/../src/server/';

@@ -1,4 +1,5 @@
 // Owner 17 Dec 2026: delivery days (Harsh) and fewer alerts.
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -89,7 +90,7 @@ test('only allowed staff see and start delivery; location is required to start',
   assert.equal(noLoc.code, 'LOCATION'); assert.match(noLoc.message, /absent/);
   assert.equal(w.call(D, '09:02', 'deliveryStart', 'harsh', { state: 'Haryana', place: '', lat: 29.5, lng: 75 }).code, 'BLOCKED');
   assert.equal(w.call(D, '09:02', 'deliveryStart', 'harsh', { state: 'Haryana', place: 'Other', lat: 29.5, lng: 75 }).code, 'BLOCKED');
-  const r = w.ok(w.call(D, '09:03', 'deliveryStart', 'harsh', Object.assign({ state: 'Haryana', place: 'Other', placeOther: 'Village Kheri, near Sirsa', googleShare: true }, SIRSA)));
+  const r = w.ok(w.call(D, '09:03', 'deliveryStart', 'harsh', Object.assign({ state: 'Haryana', place: 'Other', placeOther: 'Village Kheri, near Sirsa' }, SIRSA)));
   assert.equal(r.placeOther, 'Village Kheri, near Sirsa');
   assert.equal(w.ok(w.call(D, '09:04', 'today', 'harsh')).delivery.on, true);
   const staffList = w.ok(w.call(D, '09:05', 'deliveryStaff', 'aakash'));
@@ -99,7 +100,7 @@ test('only allowed staff see and start delivery; location is required to start',
 test('delivery day: check-in anywhere at any time, never without location, no late / early / away alerts; short time cut, no overtime', () => {
   const w = delWorld(); w.ok(w.call(D, '07:00', 'setShopPoint', 'varun', { samples: [{ lat: 29.15, lng: 75.72 }, { lat: 29.15, lng: 75.72 }, { lat: 29.15, lng: 75.72 }] })) ;
   w.ok(w.call(D, '09:00', 'deliveryStart', 'harsh', Object.assign({ state: 'Haryana', place: 'Sirsa' }, SIRSA)));
-  assert.equal(w.call(D, '12:30', 'checkIn', 'harsh', { photo: PIC.photo, thumb: PIC.thumb }).code, 'LOCATION');
+  assert.equal(w.call(D, '12:30', 'checkIn', 'harsh', { photo: PIC.photo, thumb: PIC.thumb, lat: undefined }).code, 'LOCATION');
   const ci = w.ok(w.call(D, '12:30', 'checkIn', 'harsh', Object.assign({ photo: PIC.photo, thumb: PIC.thumb }, SIRSA)));   // 2 h after duty start, 80 km away
   assert.equal(ci.flag, 'delivery'); assert.equal(ci.lateMinutes, 0);
   assert.equal(w.call(D, '12:40', 'deliveryStart', 'harsh', Object.assign({ state: 'Haryana', place: 'Hisar' }, SIRSA)).code, 'BLOCKED');
@@ -123,44 +124,26 @@ test('a long delivery day is not overtime; a normal day elsewhere still counts l
   assert.ok(w.sheet('DayMinutes').some(m => m.personId === 'raunak' && m.kind === 'late' && m.minutes === 30));
 });
 
-test('track, timeline (stays, moves, gaps, stops with photo) and the in-app gap alert (no e-mail, once)', () => {
+test('track and timeline (stays, moves, times with no location); no alerts at all (owner 17 Dec 2026, 01:08: keep it simple)', () => {
   const w = delWorld();
   w.ok(w.call(D, '09:00', 'deliveryStart', 'harsh', Object.assign({ state: 'Haryana', place: 'Sirsa' }, at(29.15, 75.72))));
   assert.equal(w.call(D, '09:05', 'deliveryTrack', 'harsh', { points: [at(29.15, 75.72, { clientAt: ist(D, '09:05') })] }).code, 'BLOCKED'); // before the check-in
   w.ok(w.call(D, '10:00', 'checkIn', 'harsh', Object.assign({ photo: PIC.photo, thumb: PIC.thumb }, at(29.15, 75.72))));
-  // stays at the shop till 10:20, drives to Sirsa (~80 km) by 11:40, stays there
   const pts = [];
   for (let k = 0; k <= 20; k += 5) pts.push(at(29.1501, 75.7201, { clientAt: ist(D, '10:' + String(k).padStart(2, '0')) }));
   [['10:40', 29.25, 75.5], ['11:00', 29.35, 75.3], ['11:20', 29.45, 75.15], ['11:40', 29.5332, 75.0177], ['11:50', 29.5333, 75.0178]].forEach(([t, la, ln]) => pts.push(at(la, ln, { clientAt: ist(D, t) })));
   assert.equal(w.ok(w.call(D, '11:51', 'deliveryTrack', 'harsh', { points: pts })).kept, pts.length);
-  w.ok(w.call(D, '11:55', 'deliveryTrack', 'harsh', { stop: Object.assign(at(29.5334, 75.0179), { note: 'Delivered to Sharma Computers' }), photo: PIC.photo }));
-  // a faked jump: Delhi one minute later
-  w.ok(w.call(D, '11:56', 'deliveryTrack', 'harsh', { points: [at(28.61, 77.21, { clientAt: ist(D, '11:56') })] }));
+  w.ok(w.call(D, '11:56', 'deliveryTrack', 'harsh', { points: [at(28.61, 77.21, { clientAt: ist(D, '11:56') })] })); // a faked jump to Delhi
   w.ok(w.call(D, '11:57', 'deliveryTrack', 'harsh', { points: [at(29.5334, 75.0179, { clientAt: ist(D, '11:57') })] }));
-  // silence from 11:57: the watch at 12:05 says nothing, at 12:15 alerts Aakash and Varun once, in the app only
-  assert.equal(w.job(D, '12:05', 'deliveryWatch'), 0);
-  assert.equal(w.job(D, '12:15', 'deliveryWatch'), 1);
-  assert.equal(w.job(D, '12:20', 'deliveryWatch'), 0);
-  const gapAlerts = w.sheet('Notifications').filter(n => n.kind === 'delivery-gap');
-  assert.deepEqual(gapAlerts.map(n => n.to).sort(), ['aakash', 'varun']);
-  assert.match(gapAlerts[0].title, /Harsh: no location since 11:57/); assert.equal(+gapAlerts[0].emailedAt, -3);
-  // back at 12:40
-  w.ok(w.call(D, '12:40', 'deliveryTrack', 'harsh', { points: [at(29.5334, 75.0179, { clientAt: ist(D, '12:40') })] }));
+  w.ok(w.call(D, '12:40', 'deliveryTrack', 'harsh', { points: [at(29.5334, 75.0179, { clientAt: ist(D, '12:40') })] })); // app was closed 11:57-12:40
   const tl = w.ok(w.call(D, '12:45', 'deliveryTimeline', 'varun', { personId: 'harsh', date: D }));
   const types = tl.segments.map(s => s.type);
   assert.equal(types[0], 'stay'); assert.ok(types.includes('move')); assert.ok(types.includes('gap'));
   assert.ok(tl.gapMinutes >= 40, 'gap ' + tl.gapMinutes);
-  assert.ok(tl.km > 50 && tl.km < 400, 'km ' + tl.km);
+  assert.ok(tl.km > 50 && tl.km < 150, 'km ' + tl.km);
   assert.ok(tl.points.some(p => p.flag && /jump/.test(p.flag)));
-  const stop = tl.points.find(p => p.kind === 'stop');
-  assert.equal(stop.note, 'Delivered to Sharma Computers');
-  assert.equal(w.ok(w.call(D, '12:46', 'photo', 'varun', { id: stop.photoId })).data, PIC.photo);
-  assert.equal(w.call(D, '12:46', 'photo', 'neha', { id: stop.photoId }).code, 'FORBIDDEN');
-  // staff: own timeline only
-  assert.equal(w.ok(w.call(D, '12:47', 'deliveryTimeline', 'neha', { personId: 'harsh', date: D })).person.id, 'neha');
-  // no e-mail is ever sent for it
-  const sent = []; w.job(D, '12:50', 'emails');
-  assert.equal(w.sheet('Notifications').filter(n => n.kind === 'delivery-gap' && +n.emailedAt > 0).length, 0);
+  assert.equal(w.ok(w.call(D, '12:47', 'deliveryTimeline', 'neha', { personId: 'harsh', date: D })).person.id, 'neha'); // staff: own only
+  assert.equal(w.sheet('Notifications').filter(n => /Harsh/.test(n.title + n.body) && n.to !== 'harsh').length, 0);
 });
 
 test('no check-in on a delivery day = absent, as on any day; the daily summary lists the delivery', () => {
@@ -180,8 +163,12 @@ test('shop area: the phone\'s own error is allowed up to 30 m more; location-off
   // ~60 m with +-5 m: outside
   const far = w.ok(w.call(D, '09:30', 'checkIn', 'manish', { photo: PIC.photo, thumb: PIC.thumb, lat: 29.15054, lng: 75.72, accuracy: 5 }));
   assert.equal(far.flag, 'outside-shop-area');
-  w.ok(w.call(D, '18:30', 'checkOut', 'neha', { photo: PIC.photo }));
+  // Owner 17 Dec 2026: no check-in or check-out at all without the location.
+  const off = w.call(D, '18:30', 'checkOut', 'neha', { photo: PIC.photo, lat: undefined });
+  assert.equal(off.code, 'LOCATION'); assert.match(off.message, /not allowed/);
+  assert.equal(w.call(D, '18:30', 'checkIn', 'raunak', { photo: PIC.photo, thumb: PIC.thumb, lat: undefined }).code, 'LOCATION');
+  w.ok(w.call(D, '18:31', 'checkOut', 'neha', { photo: PIC.photo, lat: 29.15, lng: 75.72, accuracy: 8 }));
   assert.equal(w.sheet('Notifications').filter(n => n.kind === 'checkout').length, 0);
   const out = w.job(D, '21:15', 'endOfDay');
-  assert.match(out.summary.join(' | '), /Away from the shop \/ location off: [^|]*Manish check-in 60 m away[^|]*Neha check-out location off/);
+  assert.match(out.summary.join(' | '), /Away from the shop \/ location off: [^|]*Manish check-in 60 m away/);
 });

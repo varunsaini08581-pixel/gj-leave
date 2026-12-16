@@ -1,4 +1,5 @@
 // Progress (levels, XP, streaks, badges): read-only, fair, and private (owner, 9 Dec 2026).
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { seed } = require('./helpers.js');

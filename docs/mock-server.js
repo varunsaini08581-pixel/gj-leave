@@ -1990,10 +1990,10 @@
  *  - check-in and check-out are allowed anywhere and at any time; nothing is late or early, and there is no overtime;
  *  - the worked time (check-in to check-out) short of the day's duty time is cut from the pay (pure minutes, no bank,
  *    no violation);
- *  - while the app is open, the phone sends its location every few minutes, and "Reached a stop" adds a photo;
- *    the points are kept with the SERVER's time and can never be changed or deleted (no action exists for it);
- *  - nobody is e-mailed or pushed about the day. If no location arrives for 15 minutes during the working day,
- *    Aakash and Varun get an alert inside the app only ("no location since 14:10").
+ *  - while the app is open, the phone sends its location every few minutes; the points are kept with the SERVER's
+ *    time and can never be changed or deleted (no action exists for it);
+ *  - nobody is alerted about the day (owner 17 Dec 2026, 01:08: keep it simple). Aakash and Varun see the day as a
+ *    timeline in the app; a time with no location is shown as such (the app may have been closed).
  */
 (function (root) {
   'use strict';
@@ -2114,13 +2114,6 @@
         addPoint(ctx, actor.id, date, d.id, p, 'track', '', '');
         kept += 1;
       });
-      if (a.stop) {
-        var s = a.stop;
-        if (!hasLocation(s)) H.fail('LOCATION', 'The phone gave no location. Turn the location on and try again.');
-        if (pout) H.fail('BLOCKED', 'You have already checked out today.');
-        addPoint(ctx, actor.id, date, d.id, s, 'stop', a.photoId || '', s.note);
-        kept += 1;
-      }
       return { kept: kept, at: ctx.now };
     });
   }
@@ -2225,32 +2218,6 @@
     return { allowed: can, on: !!d, id: d ? d.id : '', state: d ? d.state : '', place: d ? (d.place || d.placeOther) : '', lastPointAt: lastPt || '' };
   }
 
-  /**
-   * Timed check (with the e-mail job, every few minutes): someone on delivery, checked in and not out, and no
-   * location for 15 minutes or more. Aakash and Varun get ONE in-app alert per silence (no e-mail, no push).
-   */
-  function watch(ctx) {
-    var date = H.today(ctx), n = 0, hour = new Date(ctx.now + H.IST_OFFSET_MS).getUTCHours();
-    if (hour < 6 || hour >= 22) return 0;
-    ctx.db.rows('DeliveryDays').forEach(function (d) {
-      if (d.date !== date || d.status === 'Cancelled') return;
-      var pin = punch(ctx, d.personId, date, 'in'), pout = punch(ctx, d.personId, date, 'out');
-      if (!pin || pout) return;
-      var last = ctx.db.rows('DeliveryPoints').filter(function (x) { return x.dayId === d.id; }).reduce(function (m, x) { return Math.max(m, x.at); }, pin.at);
-      if (ctx.now - last < GAP_MINUTES * 60000) return;
-      var ref = 'gap:' + d.id + ':' + last;
-      if (ctx.db.rows('Notifications').some(function (x) { return x.ref === ref; })) return; // one alert per silence
-      var who = H.find(ctx, 'People', d.personId), name = who ? who.name : d.personId;
-      H.byRole(ctx, 'manager').concat(H.byRole(ctx, 'owner')).forEach(function (m) {
-        ctx.db.insert('Notifications', { id: ctx.env.randomId(), to: m.id, kind: 'delivery-gap', title: name + ': no location since ' + timeOf(last),
-          body: 'On delivery (' + (d.place || d.placeOther || d.state) + '). The app is closed, the phone is off or the location is off. See the timeline.', ref: ref,
-          createdAt: ctx.now, readAt: '', emailedAt: -3 }); // -3: in the app only, never e-mailed
-      });
-      n += 1;
-    });
-    return n;
-  }
-
   /** For the daily summary: who was on delivery and how the day went. */
   function summaryLines(ctx, date) {
     return ctx.db.rows('DeliveryDays').filter(function (d) { return d.date === date && d.status !== 'Cancelled'; }).map(function (d) {
@@ -2264,7 +2231,7 @@
   /** Is this a delivery day for the person? (Used by attendance: no late / early, no shop area.) */
   function isOn(ctx, personId, date) { return !!dayOf(ctx, personId, date); }
 
-  var api = { start: start, cancel: cancel, track: track, timeline: timeline, setAllowed: setAllowed, staffList: staffList, mine: mine, watch: watch,
+  var api = { start: start, cancel: cancel, track: track, timeline: timeline, setAllowed: setAllowed, staffList: staffList, mine: mine,
     summaryLines: summaryLines, isOn: isOn, allowed: allowed, hasLocation: hasLocation, GAP_MINUTES: GAP_MINUTES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GJDelivery = api;
@@ -4364,8 +4331,8 @@
   var MAX_SUBS = 3;                                    // phones / browsers per person
   // Info-only alerts that the bosses see in the app but are not pushed for (the same idea as the owner's e-mail rule of 30 Nov 2026).
   var NOT_PUSHED = {
-    manager: { violation: 1, withdrawn: 1, incident: 1, 'delivery-gap': 1 },
-    owner: { violation: 1, absent: 1, withdrawn: 1, incident: 1, 'delivery-gap': 1 }
+    manager: { violation: 1, withdrawn: 1, incident: 1 },
+    owner: { violation: 1, absent: 1, withdrawn: 1, incident: 1 }
   };
   // Push services of Chrome / Android, Firefox, Edge / Windows and Safari / iPhone. Nothing else is ever called.
   var HOSTS = /^https:\/\/(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|[a-z0-9.-]+\.notify\.windows\.com|web\.push\.apple\.com|[a-z0-9.-]+\.push\.apple\.com)\//;
@@ -4702,7 +4669,6 @@
 
   function run(ctx, job, mailer) {
     if (job === 'emails') return sendEmails(ctx, mailer);
-    if (job === 'deliveryWatch') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return Delivery.watch(ctx); });
     if (job === 'hourly') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return { reminders: reminders(ctx), warnings: warnings(ctx) }; });
     if (job === 'evening') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return eveningBefore(ctx); });
     if (job === 'endOfDay') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return endOfDay(ctx); });
@@ -4821,12 +4787,7 @@
     photo: function (ctx, actor, a) {
       if (typeof a.id !== 'string' || !a.id) throw err('NOT_FOUND', 'No such photo.');
       var p = ctx.db.rows('Punches').filter(function (x) { return x.photoId === a.id || x.thumbId === a.id; })[0];
-      if (!p) { // a delivery stop photo: the person and Aakash / Varun
-        var dp = ctx.db.rows('DeliveryPoints').filter(function (x) { return x.photoId === a.id; })[0];
-        if (!dp) throw err('NOT_FOUND', 'No such photo.');
-        if (!(actor.role !== 'staff' || dp.personId === actor.id)) throw err('FORBIDDEN', 'You cannot see this photo.');
-        return { data: ctx.env.readPhoto(a.id) };
-      }
+      if (!p) throw err('NOT_FOUND', 'No such photo.');
       var isThumbToday = p.thumbId === a.id && p.date === Core._.today(ctx);   // "Today at GJ": everyone
       if (!(isThumbToday || actor.role !== 'staff' || p.personId === actor.id)) throw err('FORBIDDEN', 'You cannot see this photo.');
       if (p.thumbId === a.id) {
@@ -5024,6 +4985,8 @@
       // The check-in photo is taken inside the app (a selfie since 5 Dec 2026) and is required.
       // An app from before the photo check-in sends no photo at all: it must update, it can never check in.
       if (!a.photo || !a.thumb) throw err('UPDATE', 'Please update the app: close it and open it again.');
+      // Owner 17 Dec 2026: no check-in without the phone's location.
+      if (!Delivery.hasLocation(a)) throw err('LOCATION', 'Location is off. Turn on Location (GPS) and allow it for this app, then check in again. Without location the check-in is not allowed.');
       if (typeof a.photo !== 'string' || typeof a.thumb !== 'string' || a.photo.length > 900000 || a.thumb.length > 45000) throw err('BLOCKED', 'The photo is too large. Please try again.');
       // Only a picture made by the app is stored: never a link that other phones would then load.
       if (!JPEG.test(a.thumb) || !JPEG.test(a.photo)) throw err('BLOCKED', 'The photo could not be read. Please take it again.');
@@ -5032,20 +4995,12 @@
       // Full photo: private Drive folder. Thumbnail: a small cell in the Thumbs tab (no second Drive file).
       return { lat: a.lat, lng: a.lng, accuracy: a.accuracy, dress: a.dress, thumb: a.thumb, photoId: ctx.env.savePhoto(stamp + '.jpg', a.photo), thumbId: 't_' + ctx.env.randomId() };
     },
-    // Owner 17 Dec 2026: "Reached a stop" on delivery carries a photo (optional for the plain location points).
-    deliveryTrack: function (ctx, actor, a) {
-      var out = { points: a.points, stop: a.stop };
-      if (a.stop && a.photo) {
-        if (typeof a.photo !== 'string' || a.photo.length > 900000 || !JPEG.test(a.photo)) throw err('BLOCKED', 'The photo could not be read. Please take it again.');
-        out.photoId = ctx.env.savePhoto(Core._.today(ctx) + '_' + actor.id + '_' + ctx.now + '_stop.jpg', a.photo);
-      }
-      return out;
-    },
     // Owner, 25 Nov 2026: the check-out needs a photo too (proof of where and when the day was ended).
     checkOut: function (ctx, actor, a) {
       if (!a.photo) throw err('UPDATE', 'Please update the app: close it and open it again.');
       if (typeof a.photo !== 'string' || a.photo.length > 900000) throw err('BLOCKED', 'The photo is too large. Please try again.');
       if (!JPEG.test(a.photo)) throw err('BLOCKED', 'The photo could not be read. Please take it again.');
+      if (!Delivery.hasLocation(a)) throw err('LOCATION', 'Location is off. Turn on Location (GPS) and allow it for this app, then check out again. Without location the check-out is not allowed.');
       var date = Core._.today(ctx), mine = ctx.db.rows('Punches').filter(function (x) { return x.personId === actor.id && x.date === date; });
       if (!mine.some(function (x) { return x.kind === 'in'; })) throw err('BLOCKED', 'Check in first.');
       if (mine.some(function (x) { return x.kind === 'out'; })) throw err('BLOCKED', 'You have already checked out today.');

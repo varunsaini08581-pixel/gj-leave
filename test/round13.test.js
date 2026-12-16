@@ -3,6 +3,7 @@ require('./out-photo.js');
 // Every test states what must hold and FAILS on the code as reviewed, for the reason in its name.
 // Everything is driven through Api.handle on the Sheet store (fake Sheet + read cache), the way doPost does it, and through Jobs.run.
 // Run: node --test /home/claude/findings/repro-round13.test.js
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');

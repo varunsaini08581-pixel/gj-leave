@@ -1,8 +1,8 @@
 /* GJ Leave & Attendance - delivery days (owner, 17 Dec 2026).
  * Staff allowed by Aakash / Varun (first: Harsh) say in the morning "I am on delivery today", choose the state and the
  * district / town (or Other), allow the location, and then check in and out from anywhere. While the app is open the
- * phone sends its location every few minutes; "Reached a stop" adds a photo. Aakash and Varun see the day as a
- * timeline (stays, moves, gaps with no location) on a map.
+ * phone sends its location every few minutes. Aakash and Varun see the day as a timeline (stays, moves, and times
+ * with no location, when the app may have been closed) on a map. Kept simple on purpose (owner 17 Dec 2026, 01:08).
  */
 (function () {
   'use strict';
@@ -49,20 +49,9 @@
       h('ul', { class: 'list', style: 'margin:6px 0 0' }, [
         h('li', {}, 'Without location the app does not let you check in on a delivery day.'),
         h('li', {}, 'No check-in = the day counts as leave without notice, and you are marked absent.'),
-        h('li', {}, 'Keep this app open while you travel. If no location reaches the app for 15 minutes, Aakash and Varun are told.'),
+        h('li', {}, 'Keep this app open while you travel. Aakash and Varun see where you went, and any time with no location.'),
         h('li', {}, 'Every place and time is saved by the server and cannot be changed or deleted.')]),
       denied ? h('p', { style: 'margin:8px 0 0' }, 'To allow it: phone Settings › Apps › Chrome (or this app) › Permissions › Location › Allow. Also turn on Location in the quick settings. Then come back and tap the button again.') : null]);
-  }
-
-  /** Google Maps live sharing with Aakash and Varun: done once, "until you turn this off". */
-  function googleShareCard(tick) {
-    return h('div', { class: 'card' }, [h('h2', {}, [I('pin', 18), 'Google Maps live location']),
-      h('p', {}, 'Share your live location with Aakash and Varun in Google Maps, "Until you turn this off". Then they can see where you are at any time, even when this app is closed. Do this once; it stays on.'),
-      h('ol', { class: 'list' }, [h('li', {}, 'Open Google Maps › tap your photo (top right) › Location sharing › New share.'),
-        h('li', {}, 'Choose "Until you turn this off", pick Aakash and Varun, tap Share.'),
-        h('li', {}, 'Do not stop sharing. If it is stopped, Aakash and Varun can see that in Google Maps.')]),
-      h('div', { class: 'btns' }, h('a', { href: 'https://www.google.com/maps', target: '_blank', rel: 'noopener' }, h('button', { type: 'button', class: 'outline' }, 'Open Google Maps'))),
-      h('label', { style: 'display:flex;gap:10px;align-items:center;margin-top:10px;font-weight:600' }, [tick, 'My live location is shared with Aakash and Varun in Google Maps'])]);
   }
 
   // ---------- "I am on delivery today" ----------
@@ -72,7 +61,6 @@
     var find = h('input', { type: 'search', placeholder: 'Type to find (district or town)', autocomplete: 'off' });
     var other = h('input', { type: 'text', maxlength: 120, placeholder: 'Village / area, and the nearest town' });
     var otherBox = h('div', { hidden: true }, field('Other: write the place', other));
-    var tick = h('input', { type: 'checkbox', style: 'width:22px;height:22px' });
     var errBox = h('div', {});
     var data = null;
     function fillPlaces() {
@@ -103,7 +91,7 @@
       if (!placeSel.value) { toast('Choose the district or town, or Other.', true); return; }
       if (placeSel.value === 'Other' && !other.value.trim()) { toast('Write the place under Other.', true); return; }
       return locate().then(function (pos) {
-        return run(api('deliveryStart', { state: stSel.value, place: placeSel.value, placeOther: placeSel.value === 'Other' ? other.value : (other.value || ''), googleShare: tick.checked,
+        return run(api('deliveryStart', { state: stSel.value, place: placeSel.value, placeOther: placeSel.value === 'Other' ? other.value : (other.value || ''), 
           lat: pos.lat, lng: pos.lng, accuracy: pos.accuracy, clientAt: pos.clientAt }), 'Delivery day started. Now check in.').then(function () { A.go('home'); });
       }, function (e) {
         errBox.replaceChildren(locationRules(true), h('p', { class: 'muted' }, e.message));
@@ -113,7 +101,7 @@
     show([back('home'), h('h1', {}, 'On delivery today'), h('p', { class: 'sub' }, 'Check-in and check-out work from anywhere, at any time. Late and early do not count today; time short of your duty hours is cut, and extra time is not overtime.'),
       locationRules(false),
       h('div', { class: 'card' }, [h('h2', {}, [I('pin', 18), 'Where are you going?']), field('State', stSel), field('Find', find), field('District or town', placeSel), otherBox]),
-      googleShareCard(tick), errBox, h('div', { class: 'btns' }, go)]);
+      errBox, h('div', { class: 'btns' }, go)]);
     state.loading = false;
   };
 
@@ -125,7 +113,7 @@
     if (!T.status) return;
     var q = queue();
     T.status.replaceChildren(T.error
-      ? h('div', { class: 'dlv-box off' }, [h('div', { class: 'dlv-t' }, 'Location is OFF'), h('div', { class: 'dlv-s' }, T.error + ' Turn it on now: after 15 minutes without location Aakash and Varun are told.')])
+      ? h('div', { class: 'dlv-box off' }, [h('div', { class: 'dlv-t' }, 'Location is OFF'), h('div', { class: 'dlv-s' }, T.error + ' Turn it on now. The time without location shows in your timeline.')])
       : h('div', { class: 'dlv-box' }, [h('div', { class: 'dlv-t' }, [I('pin', 16), ' Location is on']), h('div', { class: 'dlv-s' }, (T.lastSentAt ? 'Last saved ' + hhmm(T.lastSentAt) + '. ' : 'Starting… ') + (q.length ? q.length + ' waiting to send (no internet). ' : '') + 'Keep this app open.')]));
   }
   function push(pos) {
@@ -168,24 +156,6 @@
     T.on = false;
     if (T.watch !== null) { try { navigator.geolocation.clearWatch(T.watch); } catch (e) { /* fine */ } T.watch = null; }
     if (T.timer) { clearInterval(T.timer); T.timer = null; }
-    if (T.wake) { try { T.wake.release(); } catch (e) { /* fine */ } T.wake = null; }
-  }
-
-  // ---------- "Reached a stop": photo + location + note ----------
-  function reachedStop() {
-    var note = h('input', { type: 'text', maxlength: 200, placeholder: 'Customer / shop name (optional)' });
-    var box = h('div', { class: 'card' }, [h('h2', {}, 'Reached a stop'), field('Note', note), h('div', { class: 'btns' }, [
-      button('Take photo and save', 'primary', function () {
-        var shot;
-        state.camera = true;
-        return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: null, demo: DEMO, dressCheck: false, label: 'Delivery stop' })
-          .then(function (s) { state.camera = false; shot = s; return locate(); }, function (e) { state.camera = false; toast(e.message, true); throw e; })
-          .then(function (pos) {
-            return run(api('deliveryTrack', { stop: { lat: pos.lat, lng: pos.lng, accuracy: pos.accuracy, clientAt: pos.clientAt, note: note.value }, photo: shot.photo }), 'Stop saved.').then(function () { box.remove(); });
-          }, function (e) { if (e && e.code === 'LOCATION') toast(e.message, true); throw e; });
-      }),
-      button('Close', 'tiny', function () { box.remove(); })])]);
-    return box;
   }
 
   // ---------- hooks for the Today card ----------
@@ -210,14 +180,8 @@
       if (!d || !d.on || !t.checkIn) return false;
       if (t.checkOut) { stop(); return true; }
       T.status = h('div', {}); paint(); start(); flush();
-      var stopSlot = h('div', {});
       c.appendChild(h('div', { style: 'margin:8px 0' }, [h('div', { class: 'meta' }, 'On delivery: ' + d.place + (d.state ? ', ' + d.state : '') + '. Check out from anywhere when your day ends.'), T.status,
-        h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin-top:8px' }, [
-          button('Reached a stop', 'light', function () { stopSlot.replaceChildren(reachedStop()); }),
-          button('My timeline', 'tiny', function () { window.GJOpen('deliverytl', JSON.stringify({ personId: state.me.id, date: A.todayStr() })); }),
-          ('wakeLock' in navigator) ? button('Keep screen on', 'tiny', function () {
-            return navigator.wakeLock.request('screen').then(function (w) { T.wake = w; toast('The screen stays on while this app is open.'); }, function () { toast('This phone did not allow it.', true); });
-          }) : null]), stopSlot]));
+        h('div', { style: 'margin-top:8px' }, button('My timeline', 'tiny', function () { window.GJOpen('deliverytl', JSON.stringify({ personId: state.me.id, date: A.todayStr() })); }))]));
       return true;
     },
     locationError: function (e) {
@@ -258,7 +222,6 @@
       setTimeout(function () { map.invalidateSize(); }, 200);
     }).catch(function () { el.replaceChildren(h('p', { class: 'muted', style: 'padding:12px' }, 'The map could not load (no internet). The list below has every place with a Google Maps link.')); });
   }
-  function photoOf(id) { return id && window.GJPhoto ? window.GJPhoto(id) : null; }
   V.deliverytl = function (arg) {
     var q = {}; try { q = typeof arg === 'string' ? JSON.parse(arg) : (arg || {}); } catch (e) { q = {}; }
     var boss = state.me.role !== 'staff';
@@ -289,11 +252,11 @@
           h('div', { class: 'tile' }, [h('div', { class: 'v' }, tl.checkOutAt ? hhmm(tl.checkOutAt) : '–'), h('div', { class: 'k' }, 'Check-out')]),
           h('div', { class: 'tile' }, [h('div', { class: 'v' }, tl.km + ' km'), h('div', { class: 'k' }, 'Travelled')]),
           h('div', { class: 'tile ' + (tl.gapMinutes ? 'bad' : 'good') }, [h('div', { class: 'v' }, tl.gapMinutes ? dur(tl.gapMinutes) : '0'), h('div', { class: 'k' }, 'No location')])]),
-        h('p', { class: 'muted' }, (tl.googleShare ? 'Said: live location shared in Google Maps. ' : 'Did not confirm Google Maps sharing. ') + (tl.flags ? tl.flags + ' doubtful point(s) (weak signal, sent late or impossible jump).' : 'No doubtful points.')),
+        tl.flags ? h('p', { class: 'muted' }, tl.flags + ' doubtful point(s) (weak signal, sent late or impossible jump).') : null,
         mapEl]);
       var n = 0, items = tl.segments.map(function (s) {
         if (s.type === 'gap') return h('li', { style: 'border-left:4px solid #c62828;padding-left:10px' }, [h('div', { class: 't', style: 'color:#c62828' }, hhmm(s.from) + '–' + hhmm(s.to) + ' · No location for ' + dur((s.to - s.from) / 60000) + (s.open ? ' (still)' : '')),
-          h('div', { class: 's' }, 'App closed, phone off or location off.')]);
+          h('div', { class: 's' }, 'No location reached the app. The app may have been closed, or the phone or its location was off.')]);
         if (s.type === 'move') {
           var last = s.path[s.path.length - 1];
           return h('li', { style: 'border-left:4px dashed #2563eb;padding-left:10px' }, [h('div', { class: 't' }, s.to > s.from ? hhmm(s.from) + '–' + hhmm(s.to) + ' · On the move, ' + dur((s.to - s.from) / 60000) : hhmm(s.from) + ' · Seen on the way'),
@@ -301,14 +264,14 @@
         }
         n += 1;
         var evs = (s.events || []).map(function (e) {
-          var label = e.kind === 'in' ? 'Checked in' : e.kind === 'out' ? 'Checked out' : e.kind === 'stop' ? 'Stop' : 'Point';
-          return h('div', { style: 'margin-top:6px' }, [h('strong', {}, hhmm(e.t) + ' ' + label), e.note ? ' · ' + e.note : '', e.photoId && e.kind === 'stop' ? photoOf(e.photoId) : null]);
+          var label = e.kind === 'in' ? 'Checked in' : e.kind === 'out' ? 'Checked out' : 'Point';
+          return h('div', { style: 'margin-top:6px' }, h('strong', {}, hhmm(e.t) + ' ' + label));
         });
         return h('li', { style: 'border-left:4px solid #14213d;padding-left:10px' }, [h('div', { class: 't' }, n + '. ' + hhmm(s.from) + (s.to > s.from ? '–' + hhmm(s.to) + ' · Stayed ' + dur((s.to - s.from) / 60000) : '')),
           h('a', { href: gmaps(s.lat, s.lng), target: '_blank', rel: 'noopener' }, 'Open this place in Google Maps')].concat(evs));
       });
       show(top.concat([sum, h('div', { class: 'card' }, [h('h2', {}, 'The day, step by step'), h('ul', { class: 'list' }, items),
-        h('p', { class: 'muted' }, 'Times and places are saved by the server and cannot be changed by anybody. A point is "doubtful" when the signal was weak, it was sent late (no internet), or it jumps faster than a vehicle can go.')])]));
+        h('p', { class: 'muted' }, 'Times and places are saved by the server and cannot be changed by anybody.')])]));
       drawMap(mapEl, tl);
     }).catch(function () { /* the error is shown by the app */ });
   };

@@ -1,6 +1,7 @@
 require('./out-photo.js');
 // Daily run 13 Dec 2026: (1) speed: Today asks for the shop board in the same server request (Aakash / Varun);
 // (2) bug: Approvals offered "Change the time" for a late / early request after the person had already arrived / left.
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');

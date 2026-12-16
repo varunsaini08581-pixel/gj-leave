@@ -1,6 +1,7 @@
 // Round 2 - PRIVACY AND SECURITY reproducers for GJ Leave & Attendance.
 // Every test asserts the SECURE behaviour, so every test FAILS on the current code.
 // Run: node --test /home/claude/findings/repro-round2.test.js
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const ROOT = __dirname + '/..';
@@ -183,9 +184,10 @@ test('F7 check-in thumbnail must be a JPEG data URL: a staff member must not pla
 test('F8 location flag: a check-in with a non-numeric location must be flagged, not pass as "inside the shop"', () => {
   const a = apiWorld();
   a.call(a.t, 'setShopPoint', who(a.varun), { samples: [1, 2, 3].map(() => ({ lat: 29.15, lng: 75.72 })) });
-  assert.equal(a.call(a.t, 'checkIn', who(a.vikas), PIC).data.flag, 'no-location');                     // sanity: honest "no GPS" is flagged
+  // Owner 17 Dec 2026: with no real location the check-in is refused (before: allowed with a flag).
+  assert.equal(a.call(a.t, 'checkIn', who(a.vikas), { ...PIC, lat: undefined }).code, 'LOCATION');
   const r = a.call(a.t, 'checkIn', who(a.neha), { ...PIC, lat: 'x', lng: 'x' });
-  assert.notEqual(r.data.flag, '', 'lat "x" gave no flag at all (distance ' + r.data.distance + ')');
+  assert.equal(r.code, 'LOCATION', 'lat "x" must not pass as a location');
 });
 
 // ---------------------------------------------------------------- F9 (Medium)

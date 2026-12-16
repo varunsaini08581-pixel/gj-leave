@@ -1,4 +1,5 @@
 // Owner 30 Nov 2026: restrictions only Varun can lift, and "nobody away" time windows. Harness copied from owner-rules-22nov.test.js.
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');

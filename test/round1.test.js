@@ -1,5 +1,6 @@
 // Round 1 (rule correctness) reproducers. Every test here FAILS on the reviewed code.
 // Run: node --test /home/claude/findings/repro-round1.test.js
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const SRC = __dirname + '/../src/';

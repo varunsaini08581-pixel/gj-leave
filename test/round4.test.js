@@ -1,6 +1,7 @@
 // Round 4 - INDEPENDENT RE-REVIEW OF FIXES. Reproducers for GJ Leave & Attendance.
 // Every test asserts the CORRECT behaviour, so every test here FAILS on the reviewed code.
 // Run: node --test /home/claude/findings/repro-round4.test.js
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const ROOT = '/home/claude/gj-leave';

@@ -1,5 +1,6 @@
 require('./out-photo.js');
 // Daily run 12 Dec 2026: (1) a second going-out while the first waits for Aakash's 'Confirm back'; (2) speed: More screens used before are refreshed when idle.
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');

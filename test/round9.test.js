@@ -2,6 +2,7 @@ require('./out-photo.js');
 // Round 9: independent re-review of the round 4-8 fixes. Every test states what must hold and FAILS on the code as reviewed.
 // Everything is driven through Api.handle on the Sheet store (fake Sheet + read cache), the way doPost does it, and through Jobs.run.
 // Run: node --test /home/claude/findings/repro-round9.test.js
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');

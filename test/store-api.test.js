@@ -1,4 +1,5 @@
 // Sheet store on a fake grid of plain-text cells, the API dispatcher, and the built bundle.
+require('./_loc.js');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

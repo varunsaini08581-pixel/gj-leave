@@ -7,10 +7,10 @@
  *  - check-in and check-out are allowed anywhere and at any time; nothing is late or early, and there is no overtime;
  *  - the worked time (check-in to check-out) short of the day's duty time is cut from the pay (pure minutes, no bank,
  *    no violation);
- *  - while the app is open, the phone sends its location every few minutes, and "Reached a stop" adds a photo;
- *    the points are kept with the SERVER's time and can never be changed or deleted (no action exists for it);
- *  - nobody is e-mailed or pushed about the day. If no location arrives for 15 minutes during the working day,
- *    Aakash and Varun get an alert inside the app only ("no location since 14:10").
+ *  - while the app is open, the phone sends its location every few minutes; the points are kept with the SERVER's
+ *    time and can never be changed or deleted (no action exists for it);
+ *  - nobody is alerted about the day (owner 17 Dec 2026, 01:08: keep it simple). Aakash and Varun see the day as a
+ *    timeline in the app; a time with no location is shown as such (the app may have been closed).
  */
 (function (root) {
   'use strict';
@@ -131,13 +131,6 @@
         addPoint(ctx, actor.id, date, d.id, p, 'track', '', '');
         kept += 1;
       });
-      if (a.stop) {
-        var s = a.stop;
-        if (!hasLocation(s)) H.fail('LOCATION', 'The phone gave no location. Turn the location on and try again.');
-        if (pout) H.fail('BLOCKED', 'You have already checked out today.');
-        addPoint(ctx, actor.id, date, d.id, s, 'stop', a.photoId || '', s.note);
-        kept += 1;
-      }
       return { kept: kept, at: ctx.now };
     });
   }
@@ -242,32 +235,6 @@
     return { allowed: can, on: !!d, id: d ? d.id : '', state: d ? d.state : '', place: d ? (d.place || d.placeOther) : '', lastPointAt: lastPt || '' };
   }
 
-  /**
-   * Timed check (with the e-mail job, every few minutes): someone on delivery, checked in and not out, and no
-   * location for 15 minutes or more. Aakash and Varun get ONE in-app alert per silence (no e-mail, no push).
-   */
-  function watch(ctx) {
-    var date = H.today(ctx), n = 0, hour = new Date(ctx.now + H.IST_OFFSET_MS).getUTCHours();
-    if (hour < 6 || hour >= 22) return 0;
-    ctx.db.rows('DeliveryDays').forEach(function (d) {
-      if (d.date !== date || d.status === 'Cancelled') return;
-      var pin = punch(ctx, d.personId, date, 'in'), pout = punch(ctx, d.personId, date, 'out');
-      if (!pin || pout) return;
-      var last = ctx.db.rows('DeliveryPoints').filter(function (x) { return x.dayId === d.id; }).reduce(function (m, x) { return Math.max(m, x.at); }, pin.at);
-      if (ctx.now - last < GAP_MINUTES * 60000) return;
-      var ref = 'gap:' + d.id + ':' + last;
-      if (ctx.db.rows('Notifications').some(function (x) { return x.ref === ref; })) return; // one alert per silence
-      var who = H.find(ctx, 'People', d.personId), name = who ? who.name : d.personId;
-      H.byRole(ctx, 'manager').concat(H.byRole(ctx, 'owner')).forEach(function (m) {
-        ctx.db.insert('Notifications', { id: ctx.env.randomId(), to: m.id, kind: 'delivery-gap', title: name + ': no location since ' + timeOf(last),
-          body: 'On delivery (' + (d.place || d.placeOther || d.state) + '). The app is closed, the phone is off or the location is off. See the timeline.', ref: ref,
-          createdAt: ctx.now, readAt: '', emailedAt: -3 }); // -3: in the app only, never e-mailed
-      });
-      n += 1;
-    });
-    return n;
-  }
-
   /** For the daily summary: who was on delivery and how the day went. */
   function summaryLines(ctx, date) {
     return ctx.db.rows('DeliveryDays').filter(function (d) { return d.date === date && d.status !== 'Cancelled'; }).map(function (d) {
@@ -281,7 +248,7 @@
   /** Is this a delivery day for the person? (Used by attendance: no late / early, no shop area.) */
   function isOn(ctx, personId, date) { return !!dayOf(ctx, personId, date); }
 
-  var api = { start: start, cancel: cancel, track: track, timeline: timeline, setAllowed: setAllowed, staffList: staffList, mine: mine, watch: watch,
+  var api = { start: start, cancel: cancel, track: track, timeline: timeline, setAllowed: setAllowed, staffList: staffList, mine: mine,
     summaryLines: summaryLines, isOn: isOn, allowed: allowed, hasLocation: hasLocation, GAP_MINUTES: GAP_MINUTES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GJDelivery = api;

@@ -104,12 +104,7 @@
     photo: function (ctx, actor, a) {
       if (typeof a.id !== 'string' || !a.id) throw err('NOT_FOUND', 'No such photo.');
       var p = ctx.db.rows('Punches').filter(function (x) { return x.photoId === a.id || x.thumbId === a.id; })[0];
-      if (!p) { // a delivery stop photo: the person and Aakash / Varun
-        var dp = ctx.db.rows('DeliveryPoints').filter(function (x) { return x.photoId === a.id; })[0];
-        if (!dp) throw err('NOT_FOUND', 'No such photo.');
-        if (!(actor.role !== 'staff' || dp.personId === actor.id)) throw err('FORBIDDEN', 'You cannot see this photo.');
-        return { data: ctx.env.readPhoto(a.id) };
-      }
+      if (!p) throw err('NOT_FOUND', 'No such photo.');
       var isThumbToday = p.thumbId === a.id && p.date === Core._.today(ctx);   // "Today at GJ": everyone
       if (!(isThumbToday || actor.role !== 'staff' || p.personId === actor.id)) throw err('FORBIDDEN', 'You cannot see this photo.');
       if (p.thumbId === a.id) {
@@ -307,6 +302,8 @@
       // The check-in photo is taken inside the app (a selfie since 5 Dec 2026) and is required.
       // An app from before the photo check-in sends no photo at all: it must update, it can never check in.
       if (!a.photo || !a.thumb) throw err('UPDATE', 'Please update the app: close it and open it again.');
+      // Owner 17 Dec 2026: no check-in without the phone's location.
+      if (!Delivery.hasLocation(a)) throw err('LOCATION', 'Location is off. Turn on Location (GPS) and allow it for this app, then check in again. Without location the check-in is not allowed.');
       if (typeof a.photo !== 'string' || typeof a.thumb !== 'string' || a.photo.length > 900000 || a.thumb.length > 45000) throw err('BLOCKED', 'The photo is too large. Please try again.');
       // Only a picture made by the app is stored: never a link that other phones would then load.
       if (!JPEG.test(a.thumb) || !JPEG.test(a.photo)) throw err('BLOCKED', 'The photo could not be read. Please take it again.');
@@ -315,20 +312,12 @@
       // Full photo: private Drive folder. Thumbnail: a small cell in the Thumbs tab (no second Drive file).
       return { lat: a.lat, lng: a.lng, accuracy: a.accuracy, dress: a.dress, thumb: a.thumb, photoId: ctx.env.savePhoto(stamp + '.jpg', a.photo), thumbId: 't_' + ctx.env.randomId() };
     },
-    // Owner 17 Dec 2026: "Reached a stop" on delivery carries a photo (optional for the plain location points).
-    deliveryTrack: function (ctx, actor, a) {
-      var out = { points: a.points, stop: a.stop };
-      if (a.stop && a.photo) {
-        if (typeof a.photo !== 'string' || a.photo.length > 900000 || !JPEG.test(a.photo)) throw err('BLOCKED', 'The photo could not be read. Please take it again.');
-        out.photoId = ctx.env.savePhoto(Core._.today(ctx) + '_' + actor.id + '_' + ctx.now + '_stop.jpg', a.photo);
-      }
-      return out;
-    },
     // Owner, 25 Nov 2026: the check-out needs a photo too (proof of where and when the day was ended).
     checkOut: function (ctx, actor, a) {
       if (!a.photo) throw err('UPDATE', 'Please update the app: close it and open it again.');
       if (typeof a.photo !== 'string' || a.photo.length > 900000) throw err('BLOCKED', 'The photo is too large. Please try again.');
       if (!JPEG.test(a.photo)) throw err('BLOCKED', 'The photo could not be read. Please take it again.');
+      if (!Delivery.hasLocation(a)) throw err('LOCATION', 'Location is off. Turn on Location (GPS) and allow it for this app, then check out again. Without location the check-out is not allowed.');
       var date = Core._.today(ctx), mine = ctx.db.rows('Punches').filter(function (x) { return x.personId === actor.id && x.date === date; });
       if (!mine.some(function (x) { return x.kind === 'in'; })) throw err('BLOCKED', 'Check in first.');
       if (mine.some(function (x) { return x.kind === 'out'; })) throw err('BLOCKED', 'You have already checked out today.');
