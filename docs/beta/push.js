@@ -1,7 +1,9 @@
 /* GJ Leave & Attendance - phone notifications (owner, 12 Dec 2026).
    Every time the app is opened and notifications are not on yet, a short window asks to turn them on and says
    exactly what will come (only the person's own alerts, how many on average, nothing at night, no spam).
-   Once they are on, the window never comes back. */
+   Once they are on, the window never comes back.
+   Owner 17 Dec 2026: notifications are REQUIRED. The window has no "Not now": the app cannot be used until they are
+   on. Only a browser that cannot show notifications at all (not fixable by the person) may go on, with a warning. */
 (function () {
   'use strict';
   var A = window.GJApp; if (!A) return;
@@ -79,12 +81,16 @@
   function ask() {
     var role = state.me && state.me.role, t = lines(role), box, perm = window.Notification ? Notification.permission : 'default';
     var promise = h('div', { class: 'gj-promise' }, [I('shield', 18), h('div', {}, [h('b', {}, 'No spam. Ever.'), h('span', {}, ' ' + t.promise + ' Nothing between 10 PM and 8 AM, nothing about other people, no ads.')])]);
-    var later = A.button('Not now', 'ghost', function () { close(box); });
+    var must = h('p', { class: 'gj-must' }, 'Notifications are required to use GJ Leave. The app opens once they are on.');
     if (!supported()) {
-      var how = ios() && !standalone()
-        ? [h('p', {}, 'On iPhone, notifications work when the app is on your Home Screen:'), h('ol', {}, [h('li', {}, 'Tap the Share button (the square with an arrow) in Safari.'), h('li', {}, 'Tap “Add to Home Screen”, then “Add”.'), h('li', {}, 'Open GJ Leave from the new icon and sign in.')])]
-        : [h('p', {}, 'This browser cannot show notifications. Open the app in Google Chrome to get them.')];
-      box = sheet([h('div', { class: 'gj-bell' }, I('bell', 28)), h('h2', {}, 'Get notifications'), h('p', { class: 'muted' }, t.lead)].concat(how, [promise, h('div', { class: 'btns' }, later)]));
+      if (ios() && !standalone()) {
+        box = sheet([h('div', { class: 'gj-bell off' }, I('bell', 28)), h('h2', {}, 'Add GJ Leave to your Home Screen'), must,
+          h('p', {}, 'On iPhone, notifications work only when the app is on your Home Screen:'), h('ol', {}, [h('li', {}, 'Tap the Share button (the square with an arrow) in Safari.'), h('li', {}, 'Tap “Add to Home Screen”, then “Add”.'), h('li', {}, 'Open GJ Leave from the new icon and sign in.')]), promise]);
+        return;
+      }
+      // A browser with no notifications at all: the person cannot fix it here, so the app is not locked.
+      box = sheet([h('div', { class: 'gj-bell off' }, I('bell', 28)), h('h2', {}, 'This browser cannot show notifications'), h('p', {}, 'Open GJ Leave in Google Chrome. Notifications are required for everyone.'),
+        h('div', { class: 'btns' }, A.button('Continue for now', 'ghost', function () { close(box); }))]);
       return;
     }
     if (perm === 'denied') {
@@ -92,24 +98,24 @@
         if (Notification.permission !== 'granted') { A.toast('Notifications are still blocked. Follow the steps above.', true); return; }
         return subscribe().then(function () { close(box); done(); }, function (e) { A.toast(e.message, true); });
       });
-      box = sheet([h('div', { class: 'gj-bell off' }, I('bell', 28)), h('h2', {}, 'Notifications are blocked'), h('p', { class: 'muted' }, 'They were turned off for this app on this phone. To turn them on:'),
+      box = sheet([h('div', { class: 'gj-bell off' }, I('bell', 28)), h('h2', {}, 'Notifications are blocked'), must, h('p', { class: 'muted' }, 'They were turned off for this app on this phone. To turn them on:'),
         h('ol', {}, standalone()
           ? [h('li', {}, 'Press and hold the GJ Leave icon on your home screen.'), h('li', {}, 'Tap “App info” › “Notifications”.'), h('li', {}, 'Turn on “Allow notifications”, then come back here.')]
           : [h('li', {}, 'Tap the icon left of the web address (a lock or two sliders).'), h('li', {}, 'Tap “Permissions” or “Site settings” › “Notifications”.'), h('li', {}, 'Choose “Allow”, then come back here.')]),
-        promise, h('div', { class: 'btns' }, [check, later])]);
+        promise, h('div', { class: 'btns' }, check)]);
       return;
     }
     var on = A.button('Turn on notifications', 'primary', function () {
       return Notification.requestPermission().then(function (p) {
-        if (p !== 'granted') { close(box); if (p === 'denied') ask(); return; }
+        if (p !== 'granted') { close(box); ask(); return; } // required: the window comes back
         return subscribe().then(function (x) { close(box); done(x); }, function (e) { A.toast(e.message || 'Could not turn on notifications. Please try again.', true); });
       });
     });
     on.insertBefore(I('bell', 18), on.firstChild);
-    box = sheet([h('div', { class: 'gj-bell' }, I('bell', 28)), h('h2', {}, 'Turn on notifications'), h('p', { class: 'muted' }, t.lead),
+    box = sheet([h('div', { class: 'gj-bell' }, I('bell', 28)), h('h2', {}, 'Turn on notifications'), must, h('p', { class: 'muted' }, t.lead),
       h('div', { class: 'gj-list-title' }, role === 'staff' ? 'You will hear only about you:' : 'You will hear about:'),
       h('ul', { class: 'gj-ticks' }, t.items.map(function (x) { return h('li', {}, [I('ok', 18), h('span', {}, x)]); })),
-      promise, h('div', { class: 'btns stack' }, [on, later])]);
+      promise, h('div', { class: 'btns stack' }, on)]);
   }
   function done(x) {
     A.toast('Notifications are on.');
@@ -124,7 +130,7 @@
     // Automated test browsers never see the window (it would cover every screen they test), unless a test asks for it.
     var force = false; try { force = !!localStorage.getItem('gjleave.push.forceAsk'); } catch (e) { /* fine */ }
     if (navigator.webdriver && !force) return;
-    if (!supported() || Notification.permission !== 'granted') { setTimeout(ask, 900); return; }
+    if (!supported() || Notification.permission !== 'granted') { setTimeout(ask, 300); return; }
     // Allowed already: make sure this phone is still registered on the server (once a day), silently.
     var c = null; try { c = JSON.parse(localStorage.getItem(CHECKED)); } catch (e) { c = null; }
     tellWorker();

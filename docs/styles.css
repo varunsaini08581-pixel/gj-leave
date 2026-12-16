@@ -363,3 +363,19 @@ html.gj-modal-open, html.gj-modal-open body { overflow: hidden; }
 .dlv-box .dlv-s { font-size: 14px; opacity: .9; margin-top: 2px; }
 .dlv-box.off { background: #fdecea; border-color: #f5c2c0; color: #7f1d1d; }
 .dlv-box.off .dlv-t { color: #c62828; }
+
+/* Notifications required + "Waiting for you" cards (17 Dec 2026) */
+.gj-must { background: #fff4e5; color: #8a4b00; border-radius: 10px; padding: 8px 10px; font-weight: 650; }
+.ibx-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ibx-head h2 { margin: 0; font-size: 19px; flex: 1; }
+.ibx-x { background: none; border: 0; font-size: 28px; line-height: 1; color: #64748b; padding: 4px 8px; cursor: pointer; }
+.ibx-dots { display: flex; gap: 6px; justify-content: center; margin: 10px 0; }
+.ibx-dots span { width: 7px; height: 7px; border-radius: 50%; background: #cbd5e1; }
+.ibx-dots span.on { width: 20px; border-radius: 4px; background: #2563eb; }
+.ibx-card { border-radius: 18px; padding: 18px 16px; margin: 4px 0 14px; color: #fff; background: linear-gradient(135deg, #1e3a8a, #2563eb 60%, #3b82f6); box-shadow: 0 10px 24px rgba(37,99,235,.28); min-height: 120px; }
+.ibx-card .ibx-tag { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; background: rgba(255,255,255,.18); border-radius: 999px; padding: 3px 10px; }
+.ibx-card .ibx-tag.wait { background: #fbbf24; color: #3b2600; }
+.ibx-card .ibx-title { font-size: 20px; font-weight: 800; margin-top: 10px; }
+.ibx-card .ibx-body { margin-top: 6px; opacity: .92; }
+.ibx-card .faint { color: rgba(255,255,255,.75); margin-top: 8px; font-size: 13px; }
+.gj-sheet.ibx .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

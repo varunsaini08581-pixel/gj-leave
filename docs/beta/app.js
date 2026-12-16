@@ -430,6 +430,7 @@
       show(cards);
       if (!wasAuto) prefetch();
       if (!wasAuto && !state.cachePass && window.GJPushUI) window.GJPushUI.check(); // notifications not on yet: ask (once per opening)
+      if (!wasAuto && !state.cachePass && window.GJInbox) window.GJInbox.show(ap, r[1]); // owner 17 Dec 2026: what waits, as cards (once per opening)
       if (!wasAuto && !state.cachePass) warmUp();
     }).catch(function (e) {
       if (e.code === 'AUTH') return;
