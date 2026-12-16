@@ -29,7 +29,10 @@
     MonthSheet: ['id', 'month', 'personId', 'result', 'lockedBy', 'lockedAt'],
     Notifications: ['id', 'to', 'kind', 'title', 'body', 'ref', 'createdAt', 'readAt', 'emailedAt'],
     Audit: ['id', 'at', 'actor', 'action', 'ref', 'detail'],
-    Settings: ['key', 'value', 'updatedAt', 'updatedBy']
+    Settings: ['key', 'value', 'updatedAt', 'updatedBy'],
+    // Owner 17 Dec 2026: delivery days and their location points (never changed or deleted).
+    DeliveryDays: ['id', 'personId', 'date', 'state', 'place', 'placeOther', 'googleShare', 'startedAt', 'updatedAt', 'status'],
+    DeliveryPoints: ['id', 'personId', 'date', 'dayId', 'kind', 'at', 'takenAt', 'clientAt', 'lat', 'lng', 'accuracy', 'photoId', 'note', 'flag']
   };
 
   var JSON_COLS = {
@@ -42,14 +45,14 @@
   var NUM_COLS = ['pinTries', 'pinLockedUntil', 'pinLockLevel', 'requestedAt', 'decidedAt', 'submittedAt', 'noticeHours', 'run', 'emergencyNo',
     'at', 'lat', 'lng', 'accuracy', 'distance', 'minutes', 'statedMinutes', 'createdAt', 'disputeAt', 'disputeDecidedAt',
     'lockedAt', 'readAt', 'emailedAt', 'updatedAt', 'minPresent', 'fixedSalary', 'targetAllowance', 'disciplineBonus', 'dutyHours',
-    'noticeAt', 'expectedMinutes', 'countInPeriod', 'grace', 'approvedAt', 'backAt', 'confirmedAt', 'correctedBackAt', 'remindedAt'];
+    'noticeAt', 'expectedMinutes', 'countInPeriod', 'grace', 'approvedAt', 'backAt', 'confirmedAt', 'correctedBackAt', 'remindedAt', 'startedAt', 'takenAt', 'clientAt'];
   var BOOL_COLS = ['noApproval', 'noClash', 'noQuota', 'dressExempt', 'active', 'on', 'extremeEmergency', 'penaltyEmergency',
-    'restrictionViolation', 'informed', 'signedOut'];
+    'restrictionViolation', 'informed', 'signedOut', 'googleShare'];
 
-  var SCHEMA_VERSION = 5; // 5: Restrictions.fromTime / toTime (owner, 30 Nov 2026)
+  var SCHEMA_VERSION = 6; // 5: Restrictions.fromTime / toTime (owner, 30 Nov 2026); 6: DeliveryDays, DeliveryPoints (17 Dec 2026)
   // Tabs added after the first version: an older Sheet may rightly not have them yet. Every other
   // missing tab on a Sheet that is in use means a tab was renamed or deleted by hand.
-  var TAB_SINCE = { Thumbs: 2 };
+  var TAB_SINCE = { Thumbs: 2, DeliveryDays: 6, DeliveryPoints: 6 };
   // What an empty or unreadable JSON cell is read as (everything else: null).
   var JSON_DEFAULT = { dates: [], approvals: {}, history: [], members: [] };
 

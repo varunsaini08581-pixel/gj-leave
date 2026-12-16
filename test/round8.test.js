@@ -184,11 +184,12 @@ test('R8-6a Medium: early-leaving request approved after she left -> the violati
   w.ok(w.call(D(2), '09:28', 'checkIn', 'bhawna', PIC));
   const q = w.ok(w.call(D(2), '17:00', 'requestShort', 'bhawna', { kind: 'early', date: D(2), time: '17:30' }));
   w.ok(w.call(D(2), '17:30', 'checkOut', 'bhawna'));                                                         // 60 min early, request still waiting
-  assert.equal(w.told('varun', 'violation').length, 1);                                                     // "Violation recorded: Bhawna ..."
+  assert.equal(w.told('varun', 'violation').length, 0);                                                     // 17 Dec 2026: Varun reads it in the daily summary only
+  assert.equal(w.told('bhawna', 'violation').length, 1);
   w.ok(w.call(D(2), '19:00', 'decideShort', 'aakash', { id: q.id, approve: true }));
   assert.deepEqual(rules(w.month(D(2), '19:05', 'bhawna')), []);                                            // withdrawn: correct
   const after = w.sheet('Notifications').filter(n => n.createdAt >= ist(D(2), '19:00'));
-  assert.ok(after.some(n => n.to === 'varun'), 'Varun is not told that the violation was withdrawn');
+  assert.ok(!after.some(n => n.to === 'varun' && n.kind === 'withdrawn'), 'Varun gets no alert of its own (daily summary)');
   assert.ok(after.some(n => n.to === 'bhawna' && /violation/i.test(n.title + ' ' + n.body)), 'Bhawna is told "Early leaving approved" only; her "Violation recorded" alert stands');
 });
 test('R8-6b Medium: Aakash marks an absence "humanitarian – excused" -> the person is not told, and Varun is not told', () => {
@@ -204,11 +205,12 @@ test('R8-6b Medium: Aakash marks an absence "humanitarian – excused" -> the pe
 // =====================================================================================================
 // R8-7 (Medium). The alert to Varun and Aakash for a violation that comes from a leave does not say who.
 // =====================================================================================================
-test('R8-7 Medium: "Violation recorded – Unannounced leave": the alert to Varun and to Aakash does not name the person', () => {
+test('R8-7 Medium: "Violation recorded – Unannounced leave": Varun and Aakash read who it is (17 Dec 2026: in the daily summary)', () => {
   const w = world(D(2));
   const r = w.ok(w.call(D(2), '10:45', 'submitLeave', 'harsh', lv([D(2)], { reasonCode: 'Sick' })));       // told after duty start
   w.ok(w.call(D(2), '11:00', 'decideLeave', 'aakash', { id: r.id, approve: true }));
-  ['varun', 'aakash'].forEach(to => { const n = w.told(to, 'violation')[0]; assert.match(n.title + ' ' + n.body, /Harsh/, to + ' reads: "' + n.title + ' – ' + n.body + '"'); });
+  const out = w.job(D(2), '21:15', 'endOfDay');
+  assert.match(out.summary.join(' | '), /Violations recorded today: [^|]*Harsh/);
 });
 
 // =====================================================================================================

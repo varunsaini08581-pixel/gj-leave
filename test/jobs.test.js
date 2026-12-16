@@ -11,16 +11,17 @@ const D = '2026-11-25';
 const mailer = (quota = 100) => { const m = { sent: [], quota: () => quota - m.sent.length, send: (to, subject, body) => m.sent.push({ to, subject, body }) }; return m; };
 const notes = (s, to, kind) => s.db.rows('Notifications').filter(n => n.to === to && (!kind || n.kind === kind));
 
-test('pending request reminds Aakash every 2 hours, not before, and stops once decided', () => {
+test('pending request reminds Aakash after 2 hours, then once a day (owner 17 Dec 2026), and stops once decided', () => {
   const s = seed(); const aakash = s.actor('Aakash');
   const r = Core.submitLeave(s.ctx('2026-11-24', '12:00'), s.actor('Neha'), leave([D]));
   assert.equal(Jobs.reminders(s.ctx('2026-11-24', '13:59')), 0);
   assert.equal(Jobs.reminders(s.ctx('2026-11-24', '14:00')), 1);
   assert.equal(Jobs.reminders(s.ctx('2026-11-24', '15:00')), 0);
-  assert.equal(Jobs.reminders(s.ctx('2026-11-24', '16:00')), 1);
+  assert.equal(Jobs.reminders(s.ctx('2026-11-24', '16:00')), 0); // was a second reminder (every 2 h)
+  assert.equal(Jobs.reminders(s.ctx('2026-11-25', '08:00')), 1); // the next day: once more
   assert.equal(notes(s, 'aakash', 'reminder').length, 2);
-  Core.decideLeave(s.ctx('2026-11-24', '16:05'), aakash, r.id, true);
-  assert.equal(Jobs.reminders(s.ctx('2026-11-24', '20:00')), 0);
+  Core.decideLeave(s.ctx('2026-11-25', '08:05'), aakash, r.id, true);
+  assert.equal(Jobs.reminders(s.ctx('2026-11-26', '20:00')), 0);
 });
 
 test('reminder hours come from Settings; special approval reminds only the one who has not decided', () => {
@@ -101,18 +102,17 @@ test('end of day: absent check + daily summary to Varun + missing check-out to A
   assert.equal(notes(s, 'varun', 'daily-summary').length, 1);
 });
 
-test('owner 30 Nov 2026: Varun is e-mailed only what needs him; violation / absent / withdrawn stay in the app for him, not for Aakash', () => {
+test('owner 17 Dec 2026: violation / absent / withdrawn / clash / check-out alerts never reach Varun or Aakash one by one (daily summary only); staff still get theirs', () => {
   const s = seed(); const c = s.ctx(D, '21:00'); c.env = { ...env, ownerEmail: 'owner@example.test' };
   s.db.update('People', 'aakash', { email: 'aakash@example.test' });
   const owner = s.db.rows('People').find(p => p.role === 'owner').id;
-  ['violation', 'absent', 'withdrawn'].forEach(k => { Core._.notify(c, owner, k, 'Info ' + k, 'x', ''); Core._.notify(c, 'aakash', k, 'Info ' + k, 'x', ''); });
+  ['violation', 'absent', 'withdrawn', 'clash', 'checkout'].forEach(k => { Core._.notify(c, owner, k, 'Info ' + k, 'x', ''); Core._.notify(c, 'aakash', k, 'Info ' + k, 'x', ''); Core._.notify(c, 'neha', k, 'Info ' + k, 'x', ''); });
   Core._.notify(c, owner, 'device', 'New phone request', 'Neha wants to sign in on a new phone.', '');
+  assert.equal(notes(s, owner).filter(n => /^Info/.test(n.title)).length, 0);
+  assert.equal(notes(s, 'aakash').filter(n => /^Info/.test(n.title)).length, 0);
+  assert.equal(notes(s, 'neha').filter(n => /^Info/.test(n.title)).length, 5);
   const m = mailer(); Jobs.sendEmails(c, m);
   const toOwner = m.sent.filter(e => e.to === 'owner@example.test');
   assert.equal(toOwner.length, 1); assert.match(toOwner[0].subject, /New phone request/);
-  assert.doesNotMatch(toOwner[0].body, /Info /);
-  assert.match(m.sent.find(e => e.to === 'aakash@example.test').subject, /3 updates/);
-  // still in the app for Varun, marked as not e-mailed by choice, and never sent later
-  assert.deepEqual(notes(s, owner).filter(n => /^Info/.test(n.title)).map(n => +n.emailedAt), [-3, -3, -3]);
-  const again = mailer(); Jobs.sendEmails(c, again); assert.equal(again.sent.length, 0);
+  assert.equal(m.sent.filter(e => e.to === 'aakash@example.test').length, 0);
 });

@@ -88,12 +88,12 @@ test('25 Nov: check-out photo, place and time are saved; at the shop nobody is a
   assert.equal(w.sheet('Notifications').filter(n => n.kind === 'checkout').length, 0);
 });
 
-test('25 Nov: a check-out far from the shop is flagged and Aakash and Varun are told', () => {
+test('25 Nov: a check-out far from the shop is flagged; since 17 Dec 2026 it is listed in the daily summary, not an alert of its own', () => {
   const w = withShop(world('2026-11-20'));
   w.ok(w.call('2026-11-25', '10:30', 'checkIn', 'harsh', PIC));
   const r = w.ok(w.call('2026-11-25', '19:55', 'checkOut', 'harsh', FAR));
   assert.equal(r.flag, 'outside-shop-area'); assert.ok(r.distance > 5000);
-  assert.deepEqual(w.sheet('Notifications').filter(n => n.kind === 'checkout').map(n => n.to).sort(), ['aakash', 'varun']);
+  assert.deepEqual(w.sheet('Notifications').filter(n => n.kind === 'checkout').map(n => n.to), []);
 });
 
 test('25 Nov: Today at GJ gives the check-out photo to Varun and the person, never to other staff; an earlier day only for Aakash or Varun', () => {

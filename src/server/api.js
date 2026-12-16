@@ -10,13 +10,14 @@
   'use strict';
   var Core = (typeof require !== 'undefined') ? require('./core.js') : root.GJCore;
   var Att = (typeof require !== 'undefined') ? require('./attendance.js') : root.GJAttendance;
+  var Delivery = (typeof require !== 'undefined') ? require('./delivery.js') : root.GJDelivery;
   var Admin = (typeof require !== 'undefined') ? require('./admin.js') : root.GJAdmin;
   var Views = (typeof require !== 'undefined') ? require('./views.js') : root.GJViews;
   var Progress = (typeof require !== 'undefined') ? require('./progress.js') : root.GJProgressSrv;
   var Push = (typeof require !== 'undefined') ? require('./push.js') : root.GJPush;
 
   var MIN_CLIENT_VERSION = 1; // version gate: an old cached app must update before it can do anything
-  var SERVER_VERSION = 13;    // goes up with every server release; the phone shows it under More
+  var SERVER_VERSION = 14;    // goes up with every server release; the phone shows it under More
   var Schema = (typeof require !== 'undefined') ? require('./schema.js') : root.GJSchema;
   var Leave = (typeof require !== 'undefined') ? require('../rules/leave.js') : root.GJLeave;
 
@@ -85,6 +86,13 @@
       if (a.date !== undefined && a.date !== '' && !(typeof a.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(a.date))) throw err('BLOCKED', 'Pick an exact date.');
       return Att.effectOf(ctx, actor.id, a.kind, minutes, a.date);
     },
+    // Owner 17 Dec 2026: delivery days.
+    deliveryStart: function (ctx, actor, a) { return Delivery.start(ctx, actor, a); },
+    deliveryCancel: function (ctx, actor) { return Delivery.cancel(ctx, actor); },
+    deliveryTrack: function (ctx, actor, a) { return Delivery.track(ctx, actor, a); },
+    deliveryTimeline: function (ctx, actor, a) { return Delivery.timeline(ctx, actor, a); },
+    deliveryStaff: function (ctx, actor) { return Delivery.staffList(ctx, actor); },
+    deliverySet: function (ctx, actor, a) { return Delivery.setAllowed(ctx, actor, a); },
     decideShort: function (ctx, actor, a) { return Att.decideShort(ctx, actor, a.id, !!a.approve, a.reason); },
     checkIn: function (ctx, actor, a) {
       // a = what PREPARE.checkIn made of the phone's request. Inside the server lock, on fresh data:
@@ -96,7 +104,12 @@
     photo: function (ctx, actor, a) {
       if (typeof a.id !== 'string' || !a.id) throw err('NOT_FOUND', 'No such photo.');
       var p = ctx.db.rows('Punches').filter(function (x) { return x.photoId === a.id || x.thumbId === a.id; })[0];
-      if (!p) throw err('NOT_FOUND', 'No such photo.');
+      if (!p) { // a delivery stop photo: the person and Aakash / Varun
+        var dp = ctx.db.rows('DeliveryPoints').filter(function (x) { return x.photoId === a.id; })[0];
+        if (!dp) throw err('NOT_FOUND', 'No such photo.');
+        if (!(actor.role !== 'staff' || dp.personId === actor.id)) throw err('FORBIDDEN', 'You cannot see this photo.');
+        return { data: ctx.env.readPhoto(a.id) };
+      }
       var isThumbToday = p.thumbId === a.id && p.date === Core._.today(ctx);   // "Today at GJ": everyone
       if (!(isThumbToday || actor.role !== 'staff' || p.personId === actor.id)) throw err('FORBIDDEN', 'You cannot see this photo.');
       if (p.thumbId === a.id) {
@@ -148,6 +161,7 @@
       var self = ctx.db.rows('People').filter(function (x) { return x.id === actor.id; })[0];
       var duty = self ? Core._.dutyOn(ctx, self, date) : null;
       return { date: date, serverTime: ctx.now, duty: duty ? { start: duty.start, end: duty.end } : null, hints: Att.hints(ctx, actor.id), checkIn: pick('in'), checkOut: pick('out'),
+        delivery: Delivery.mine(ctx, actor),
         outing: outing ? outView(outing) : null, outingsBack: open.filter(function (o) { return o !== outing && o.status === 'Back'; }).map(outView),
         // Today's and all coming late / early requests, so one sent for another day does not vanish from sight.
         shorts: mine('ShortRequests', true).filter(function (q) { return q.status === 'Pending' || q.status === 'Approved' || (q.status === 'Rejected' && q.date === date); })
@@ -280,10 +294,11 @@
   // Actions that only read. Everything else changes data and runs, from start to end, inside the server lock.
   var READ_ONLY = { violations: 1, me: 1, previewLeave: 1, myLeaves: 1, pending: 1, effect: 1, photo: 1, myMonth: 1, today: 1, approvals: 1, incidentItems: 1,
     disputes: 1, staffLeaves: 1, getSettings: 1, restrictions: 1, board: 1, todayAtGJ: 1, inShopNow: 1, calendar: 1, myRestrictions: 1, monthReport: 1, devices: 1, notifications: 1, progress: 1,
-    pushKey: 1, pushSubscribe: 1, pushUnsubscribe: 1, pushStatus: 1, pushFlush: 1, batch: 1 };
+    pushKey: 1, pushSubscribe: 1, pushUnsubscribe: 1, pushStatus: 1, pushFlush: 1, batch: 1, deliveryTimeline: 1, deliveryStaff: 1 };
   var JPEG = /^data:image\/jpeg;base64,[A-Za-z0-9+\/]+=*$/;
   var TEXT_ARGS = ['reason', 'note', 'text', 'reasonText', 'overrideReason', 'label', 'deviceLabel', 'reasonCode', 'email', 'phone', 'halfStart', 'photoId', 'name', 'group',
-    'dutyStart', 'dutyEnd', 'time', 'date', 'month', 'item', 'from', 'to', 'correctedTime', 'calledAt', 'joinedOn', 'kind', 'forPersonId', 'personId', 'id', 'key', 'endpoint'];
+    'dutyStart', 'dutyEnd', 'time', 'date', 'month', 'item', 'from', 'to', 'correctedTime', 'calledAt', 'joinedOn', 'kind', 'forPersonId', 'personId', 'id', 'key', 'endpoint',
+    'state', 'place', 'placeOther'];
   var TEXT_MAX = 2000, LIST_MAX = 400, TOTAL_MAX = 12000; // one request, without its photo, is never bigger than this
 
   /** Slow work that must not hold the lock: the photo upload. Runs after sign-in is checked, before the lock. */
@@ -299,6 +314,15 @@
       var stamp = Core._.today(ctx) + '_' + actor.id + '_' + ctx.now;
       // Full photo: private Drive folder. Thumbnail: a small cell in the Thumbs tab (no second Drive file).
       return { lat: a.lat, lng: a.lng, accuracy: a.accuracy, dress: a.dress, thumb: a.thumb, photoId: ctx.env.savePhoto(stamp + '.jpg', a.photo), thumbId: 't_' + ctx.env.randomId() };
+    },
+    // Owner 17 Dec 2026: "Reached a stop" on delivery carries a photo (optional for the plain location points).
+    deliveryTrack: function (ctx, actor, a) {
+      var out = { points: a.points, stop: a.stop };
+      if (a.stop && a.photo) {
+        if (typeof a.photo !== 'string' || a.photo.length > 900000 || !JPEG.test(a.photo)) throw err('BLOCKED', 'The photo could not be read. Please take it again.');
+        out.photoId = ctx.env.savePhoto(Core._.today(ctx) + '_' + actor.id + '_' + ctx.now + '_stop.jpg', a.photo);
+      }
+      return out;
     },
     // Owner, 25 Nov 2026: the check-out needs a photo too (proof of where and when the day was ended).
     checkOut: function (ctx, actor, a) {

@@ -68,6 +68,8 @@
     if (role !== 'staff') groups = groups.concat([
       ['Attendance', [['Enter a check-in (phone or camera problem)', 'manualin', 'login'], ['Enter a forgotten check-out', 'manualout', 'logout'], ['Fix a check-in or check-out (taken by mistake)', 'fixpunch', 'fix'], ['Send staff home early', 'sendhome', 'home-early'], ['Record a violation / incident', 'incident', 'incident'], ['Violations: remove or put back', 'violations', 'violation', 1], ['Disputes', 'disputes', 'dispute', 1]]],
       ['Leave', [['Enter leave for a staff member', 'enter', 'enterleave'], ['Staff leaves: cancel or shorten', 'leaves', 'cancelleave'], ['Override the clash rule: leave', 'override', 'shield'], ['Override the clash rule: late / early', 'overrideshort', 'shield']]],
+      // Delivery (17 Dec 2026): only once the server knows it (server version 14).
+      ['Delivery', (state.me.serverVersion || 0) >= 14 ? [['Delivery timeline (where staff went)', 'deliverytl', 'pin'], ['Who can go on delivery', 'deliverystaff', 'users']] : []],
       ['Reports & calendar', [['Calendar', 'calendar', 'calendar'], ['Month report', 'report', 'report']]],
       ['Staff', [['People, duty times and pay', 'people', 'users', 1], ['Phones', 'phones', 'phone', 1]]],
       ['Rules & settings', [['Restrictions (blackout dates)', 'restrictions', 'restrict'], ['Set shop location', 'shop', 'pin'], ['Sunday duty hours', 'sunday', 'sun', 1], ['Clash rules', 'rules', 'rules', 1], ['Shop-closed days', 'closed', 'closed', 1], ['Grace table', 'grace', 'grace', 1]]]]);

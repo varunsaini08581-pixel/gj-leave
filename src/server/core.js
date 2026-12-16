@@ -92,7 +92,14 @@
   function audit(ctx, actor, action, ref, detail) {
     ctx.db.insert('Audit', { id: ctx.env.randomId(), at: ctx.now, actor: actor, action: action, ref: ref || '', detail: detail || {} });
   }
+  // Owner 17 Dec 2026 ("one summary, cut the junk alerts"): for Aakash and Varun these come only in the daily
+  // summary (in the app and one e-mail), not one alert each. Staff still get their own.
+  var BOSS_SUMMARY_ONLY = { violation: 1, absent: 1, withdrawn: 1, clash: 1, checkout: 1 };
   function notify(ctx, to, kind, title, body, ref) {
+    if (BOSS_SUMMARY_ONLY[kind]) {
+      var who = ctx.db.rows('People').filter(function (p) { return p.id === to; })[0];
+      if (who && (who.role === 'owner' || who.role === 'manager')) return;
+    }
     ctx.db.insert('Notifications', { id: ctx.env.randomId(), to: to, kind: kind, title: title, body: body, ref: ref || '', createdAt: ctx.now, readAt: '', emailedAt: '' });
   }
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

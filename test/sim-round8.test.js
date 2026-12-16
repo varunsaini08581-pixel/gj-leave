@@ -214,7 +214,7 @@ test('worked example 4 (Karan): 12 days 30 min informed = Rs 126, 1 violation (r
   eq([m.ladder.violations, m.ladder.recordOnly, m.ladder.bonusLost, m.ladder.notice], [1, true, false, false]);
   // alerts: "80%" after day 5 (100 min), "used up" after day 6, the violation on day 12 and "1 violation this month"
   eqKinds(x.w.alerts().raunak, { decision: 12, 'warn-bank80': 1, 'warn-bank0': 1, violation: 1, 'warn-v1': 1 });
-  eqKinds(x.w.alerts().varun, { violation: 1 }); eqKinds(x.w.alerts().aakash, { approval: 12, violation: 1 });
+  eqKinds(x.w.alerts().varun, undefined); eqKinds(x.w.alerts().aakash, { approval: 12 });
 });
 
 test('worked example 5 (Priya): 5 x 20 min not informed + one 40 min = 2 violations, bonus and allowance lost, Rs 0', () => {
@@ -227,7 +227,7 @@ test('worked example 5 (Priya): 5 x 20 min not informed + one 40 min = 2 violati
   eq(money(m), 0);
   eq([m.ladder.violations, m.ladder.bonusLost, m.ladder.bonusAmount, m.ladder.targetAllowanceLost, m.ladder.notice], [2, true, 500, true, false]);
   eqKinds(x.w.alerts().harsh, { 'warn-passes': 1, violation: 2, 'warn-v1': 1, 'warn-v2': 1 });
-  eqKinds(x.w.alerts().varun, { violation: 2 });
+  eqKinds(x.w.alerts().varun, undefined);
 });
 
 test('worked example 6 (Deepak): leave told after duty start + 6 days 1 h 10 informed = Rs 252, 3 violations, notice', () => {
@@ -244,7 +244,7 @@ test('worked example 6 (Deepak): leave told after duty start + 6 days 1 h 10 inf
   eq([m.ladder.violations, m.ladder.bonusLost, m.ladder.targetAllowanceLost, m.ladder.notice], [3, true, true, true]);
   eq([m.leaves.total, m.leaves.taken, m.leaves.left], [3, 1, 2]);   // 2 roster Sundays (6, 13 Dec) + the leave
   eqKinds(w.alerts().harsh, { decision: 8, violation: 3, 'warn-v1': 1, 'warn-bank0': 1, 'warn-v2': 1 });
-  eqKinds(w.alerts().varun, { violation: 3, 'notice-stage': 1 });        // every 3rd warning goes to Varun
+  eqKinds(w.alerts().varun, { 'notice-stage': 1 });        // every 3rd warning goes to Varun
 });
 
 // =====================================================================================================
@@ -307,7 +307,7 @@ test('shop day A: a normal Wednesday, 11 people, board / approvals / calendar / 
     .forEach(([p, t]) => at(t, () => eq(ok(call(D(9), t, 'checkOut', p)).earlyMinutes, 0)));
   at('19:31', () => eq(w.jobTwice(D(9), '19:31', 'evening'), 0));
   at('21:15', () => { const out = w.jobTwice(D(9), '21:15', 'endOfDay');
-    eq(out.absent, []); eq(out.summary, ['On leave: Raunak', 'Late: Pooja 28 min (in 10:28)', 'Absent with no request: none', 'No check-out yet: none']); });
+    eq(out.absent, []); eq(out.summary.slice(0, 4), ['On leave: Raunak', 'Late: Pooja 28 min (in 10:28)', 'Absent with no request: none', 'No check-out yet: none']); });
   events.sort((a, b) => a.t < b.t ? -1 : a.t > b.t ? 1 : a.o - b.o).forEach(e => e.fn());
 
   // Next morning: nothing waits for Aakash.
@@ -323,7 +323,7 @@ test('shop day A: a normal Wednesday, 11 people, board / approvals / calendar / 
   eq(ok(call(D(9), '20:30', 'today', 'vikas')).hints, ['2-hour bank: 98 min left.', 'Not-informed passes: 3 of 3 left.', 'No violation this month.']);
   // Alerts, by hand. Aakash: Pooja's late request; going out: Anita (asked, back) and Vikas (asked, back, reminder).
   eqAlerts(w.alerts(), { raunak: { decision: 1, 'leave-tomorrow': 1 }, pooja: { decision: 1 }, neha: { decision: 1 }, anita: { out: 1 }, vikas: { out: 1 },
-    aakash: { approval: 1, out: 5 }, varun: { 'daily-summary': 1 } });
+    aakash: { approval: 1, out: 5, 'daily-summary': 1 }, varun: { 'daily-summary': 1 } }); // 17 Dec 2026: Aakash gets the daily summary too
   // The Sheet: one row per real event.
   eq(['LeaveRequests', 'ShortRequests', 'Outings', 'DayMinutes', 'Violations', 'Incidents', 'Thumbs'].map(t => w.sheet(t).length), [2, 1, 2, 3, 0, 0, 8]);
   eq([w.sheet('Punches').filter(p => p.kind === 'in').length, w.sheet('Punches').filter(p => p.kind === 'out').length], [8, 8]);
@@ -379,7 +379,7 @@ test('shop day B: the 1st Sunday, roster in every clash rule, a manual violation
   at('21:15', () => { const out = w.jobTwice(D(6), '21:15', 'endOfDay');
     eq(out.absent, []);                                                                         // roster off is never "absent"
     eq(out.summary[0], 'On leave: none'); like(out.summary[1], /Neha 20 min \(in 09:50\)/);     // (the Harsh part of this line: R8-12)
-    eq(out.summary.slice(2), ['Absent with no request: none', 'No check-out yet: Muskan']); });
+    eq(out.summary.slice(2, 4), ['Absent with no request: none', 'No check-out yet: Muskan']); });
   events.sort((a, b) => a.t < b.t ? -1 : a.t > b.t ? 1 : a.o - b.o).forEach(e => e.fn());
   // Next morning Aakash enters Muskan's check-out.
   eq(ok(call(D(7), '10:00', 'manualCheckOut', 'aakash', { personId: 'muskan', date: D(6), time: '19:45', reason: 'Forgot to check out' })).earlyMinutes, 0);
@@ -389,8 +389,8 @@ test('shop day B: the 1st Sunday, roster in every clash rule, a manual violation
   eq([m('harsh').leaves.total, m('harsh').leaves.rosterSundays, m('harsh').bank.used], [2, 2, 0]);
   eq([m('muskan').leaves.total, m('muskan').onPayroll], [1, false]);
   eq(ok(call(D(7), '10:06', 'approvals', 'aakash')).dress, []);
-  eqAlerts(w.alerts(), { aakash: { out: 2, 'missing-checkout': 1 }, muskan: { out: 1, decision: 1 }, manish: { violation: 1, dispute: 1, 'warn-v1': 1 },
-    varun: { violation: 1, dispute: 1, 'daily-summary': 1 } });
+  eqAlerts(w.alerts(), { aakash: { out: 2, 'missing-checkout': 1, 'daily-summary': 1 }, muskan: { out: 1, decision: 1 }, manish: { violation: 1, dispute: 1, 'warn-v1': 1 },
+    varun: { dispute: 1, 'daily-summary': 1 } });
   eq(['LeaveRequests', 'ShortRequests', 'Outings', 'DayMinutes', 'Violations', 'Incidents'].map(t => w.sheet(t).length), [1, 0, 1, 4, 1, 1]); // 22 Nov: + Muskan's late row under the Sunday hours
   eq([w.sheet('Punches').filter(p => p.kind === 'in').length, w.sheet('Punches').filter(p => p.kind === 'out').length], [5, 5]);
   privacy(w, [['MUSKAN-B', 'muskan'], ['NOTE-M1', 'manish'], ['MANISH-D1', 'manish'], ['NOTE-V', 'manish']]);
@@ -462,14 +462,15 @@ test('shop day C: late arrivals, a request decided after arrival, outings, a hal
   at('19:45', () => ok(call(D(11), '19:45', 'checkOut', 'muskan')));                                                                              // Vikas forgets
   at('21:15', () => { const out = w.jobTwice(D(11), '21:15', 'endOfDay');
     eq(out.absent, []);
-    eq(out.summary, ['On leave: Manish (half day)', 'Late: Harsh 40 min (in 11:10), Raunak 35 min (in 11:05), Bhawna 50 min (in 10:20)', 'Absent with no request: none', 'No check-out yet: Vikas']); });
+    eq(out.summary.slice(0, 4), ['On leave: Manish (half day)', 'Late: Harsh 40 min (in 11:10), Raunak 35 min (in 11:05), Bhawna 50 min (in 10:20)', 'Absent with no request: none', 'No check-out yet: Vikas']); });
   events.sort((a, b) => a.t < b.t ? -1 : a.t > b.t ? 1 : a.o - b.o).forEach(e => e.fn());
   for (let h = 0; h < 10; h++) reminders += w.jobTwice(D(12), String(h).padStart(2, '0') + ':07', 'hourly').reminders;
   // Reminders to Aakash, every 2 hours while a request waits (the job runs at :07):
   //   Bhawna's late request (20:30): 23:07, 01:07, 03:07, 05:07, 07:07, 09:07 = 6; Pooja's leave (22:00): 00:07 ... 10:07 = 6.
   // Owner, 20 Nov 2026 (after this simulation was written): no reminders between 00:00 and 06:00.
   // The night runs (00:07 ... 05:07) now send nothing; a waiting request reminds again from 06:07. 12 became 7.
-  eq(reminders, 7);
+  // Owner 17 Dec 2026: one reminder a day per request. Bhawna: 23:07 (11th) and 06:07 (12th); Pooja: 06:07 (12th). 7 became 3.
+  eq(reminders, 3);
   // Next morning.
   const a2 = ok(call(D(12), '10:00', 'approvals', 'aakash'));
   eq([a2.leaves.length, a2.absences.length, a2.outings.length, a2.outNow.length, a2.shorts.length, a2.dress.length], [0, 0, 0, 0, 0, 0]);
@@ -493,7 +494,7 @@ test('shop day C: late arrivals, a request decided after arrival, outings, a hal
   eqAlerts(w.alerts(), {
     manish: { decision: 1, 'leave-tomorrow': 1 }, harsh: { decision: 1 }, bhawna: { violation: 1, decision: 1 }, pooja: { decision: 2 },
     raunak: { violation: 1, 'warn-v1': 1, dispute: 1 }, neha: { violation: 1, 'warn-v1': 1, dispute: 1 }, vikas: { incident: 1 }, anita: { out: 1 }, muskan: { out: 2 },
-    aakash: { approval: 3, reminder: 7 /* was 12 before night reminders were switched off */, out: 3, violation: 2, 'missing-checkout': 1 }, varun: { violation: 3, dispute: 2, 'daily-summary': 1 } });
+    aakash: { approval: 3, reminder: 3 /* was 12, then 7 (no night reminders), now one a day per request */, out: 3, 'missing-checkout': 1, 'daily-summary': 1 }, varun: { dispute: 2, 'daily-summary': 1 } });
   // The Sheet: one row per real event, double taps included.
   eq(['LeaveRequests', 'ShortRequests', 'Outings', 'DayMinutes', 'Violations', 'Incidents', 'Thumbs'].map(t => w.sheet(t).length), [2, 2, 2, 6, 3, 2, 9]);
   eq([w.sheet('Punches').filter(p => p.kind === 'in').length, w.sheet('Punches').filter(p => p.kind === 'out').length], [9, 9]);
@@ -750,10 +751,10 @@ test('one calendar month (November 2026, 5 Sundays) for all 11 people, every job
   STAFF.forEach(p => eq(M(p).wouldBeDeducted.label, 'Estimate as per company rules. Final salary is decided by management.', p));
 
   // ---- the evening job on some days ----
-  eq(S.eod[N(1)].summary, ['On leave: none', 'Late: none', 'Absent with no request: none', 'No check-out yet: none']);
+  eq(S.eod[N(1)].summary.slice(0, 4), ['On leave: none', 'Late: none', 'Absent with no request: none', 'No check-out yet: none']);
   eq(S.eod[N(10)].absent, []);                                                                                     // shop closed: nobody is absent
-  eq(S.eod[N(18)].summary, ['On leave: Anita', 'Late: Vikas 40 min (in 11:40)', 'Absent with no request: none', 'No check-out yet: none']);
-  eq(S.eod[N(20)].summary, ['On leave: Harsh, Bhawna', 'Late: none', 'Absent with no request: none', 'No check-out yet: Manish']);
+  eq(S.eod[N(18)].summary.slice(0, 4), ['On leave: Anita', 'Late: Vikas 40 min (in 11:40)', 'Absent with no request: none', 'No check-out yet: none']);
+  eq(S.eod[N(20)].summary.slice(0, 4), ['On leave: Harsh, Bhawna', 'Late: none', 'Absent with no request: none', 'No check-out yet: Manish']);
   eq([S.eod[N(21)].absent, S.eod[N(24)].absent, S.eod[N(29)].absent, S.eod[D(1)].absent], [['Muskan'], ['Raunak'], [], []]);
   // ---- calendar (asked on the 20th) ----
   const day = n => S.cal.days[n - 1];
@@ -802,9 +803,9 @@ test('one calendar month (November 2026, 5 Sundays) for all 11 people, every job
     pooja: { incident: 3, violation: 2, 'warn-v1': 1, dispute: 1, decision: 2, 'leave-tomorrow': 1 },
     anita: { out: 1, decision: 2, 'leave-tomorrow': 1 },
     // Aakash: 20 requests needing him (8 late / early, 11 leaves incl. the edit, his own entry for Harsh), 9 going-out alerts, 8 automatic violations, ...
-    aakash: { override: 1, approval: 20, out: 9, violation: 8, decision: 2, dress: 2, 'leave-tomorrow': 1, 'missing-checkout': 1, absent: 2, month: 1 },
+    aakash: { override: 1, approval: 20, out: 9, decision: 2, dress: 2, 'leave-tomorrow': 1, 'missing-checkout': 1, month: 1, 'daily-summary': 33 },
     // Varun: special approval + Aakash's leave; 10 reminders for the special approval (9 Nov 13:07 to 10 Nov 07:07, every 2 h); 10 violations; 2 disputes; 2 absences; Raunak's notice stage; 33 daily summaries.
-    varun: { 'daily-summary': 33, approval: 2, violation: 10, reminder: 8 /* was 10 before the owner switched night reminders (00:00-06:00) off */, dispute: 2, absent: 2, 'notice-stage': 1, month: 1 },
+    varun: { 'daily-summary': 33, approval: 2, reminder: 2 /* 17 Dec 2026: one reminder a day per request (was 8, every 2 h) */, dispute: 2, 'notice-stage': 1, month: 1 },
   }, [['muskan', 'leave-tomorrow'], ['varun', 'out']]);
 
   // ---- THE SHEET: exactly one row per real event ----

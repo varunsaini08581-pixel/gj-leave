@@ -588,7 +588,10 @@
     MonthSheet: ['id', 'month', 'personId', 'result', 'lockedBy', 'lockedAt'],
     Notifications: ['id', 'to', 'kind', 'title', 'body', 'ref', 'createdAt', 'readAt', 'emailedAt'],
     Audit: ['id', 'at', 'actor', 'action', 'ref', 'detail'],
-    Settings: ['key', 'value', 'updatedAt', 'updatedBy']
+    Settings: ['key', 'value', 'updatedAt', 'updatedBy'],
+    // Owner 17 Dec 2026: delivery days and their location points (never changed or deleted).
+    DeliveryDays: ['id', 'personId', 'date', 'state', 'place', 'placeOther', 'googleShare', 'startedAt', 'updatedAt', 'status'],
+    DeliveryPoints: ['id', 'personId', 'date', 'dayId', 'kind', 'at', 'takenAt', 'clientAt', 'lat', 'lng', 'accuracy', 'photoId', 'note', 'flag']
   };
 
   var JSON_COLS = {
@@ -601,14 +604,14 @@
   var NUM_COLS = ['pinTries', 'pinLockedUntil', 'pinLockLevel', 'requestedAt', 'decidedAt', 'submittedAt', 'noticeHours', 'run', 'emergencyNo',
     'at', 'lat', 'lng', 'accuracy', 'distance', 'minutes', 'statedMinutes', 'createdAt', 'disputeAt', 'disputeDecidedAt',
     'lockedAt', 'readAt', 'emailedAt', 'updatedAt', 'minPresent', 'fixedSalary', 'targetAllowance', 'disciplineBonus', 'dutyHours',
-    'noticeAt', 'expectedMinutes', 'countInPeriod', 'grace', 'approvedAt', 'backAt', 'confirmedAt', 'correctedBackAt', 'remindedAt'];
+    'noticeAt', 'expectedMinutes', 'countInPeriod', 'grace', 'approvedAt', 'backAt', 'confirmedAt', 'correctedBackAt', 'remindedAt', 'startedAt', 'takenAt', 'clientAt'];
   var BOOL_COLS = ['noApproval', 'noClash', 'noQuota', 'dressExempt', 'active', 'on', 'extremeEmergency', 'penaltyEmergency',
-    'restrictionViolation', 'informed', 'signedOut'];
+    'restrictionViolation', 'informed', 'signedOut', 'googleShare'];
 
-  var SCHEMA_VERSION = 5; // 5: Restrictions.fromTime / toTime (owner, 30 Nov 2026)
+  var SCHEMA_VERSION = 6; // 5: Restrictions.fromTime / toTime (owner, 30 Nov 2026); 6: DeliveryDays, DeliveryPoints (17 Dec 2026)
   // Tabs added after the first version: an older Sheet may rightly not have them yet. Every other
   // missing tab on a Sheet that is in use means a tab was renamed or deleted by hand.
-  var TAB_SINCE = { Thumbs: 2 };
+  var TAB_SINCE = { Thumbs: 2, DeliveryDays: 6, DeliveryPoints: 6 };
   // What an empty or unreadable JSON cell is read as (everything else: null).
   var JSON_DEFAULT = { dates: [], approvals: {}, history: [], members: [] };
 
@@ -1212,7 +1215,14 @@
   function audit(ctx, actor, action, ref, detail) {
     ctx.db.insert('Audit', { id: ctx.env.randomId(), at: ctx.now, actor: actor, action: action, ref: ref || '', detail: detail || {} });
   }
+  // Owner 17 Dec 2026 ("one summary, cut the junk alerts"): for Aakash and Varun these come only in the daily
+  // summary (in the app and one e-mail), not one alert each. Staff still get their own.
+  var BOSS_SUMMARY_ONLY = { violation: 1, absent: 1, withdrawn: 1, clash: 1, checkout: 1 };
   function notify(ctx, to, kind, title, body, ref) {
+    if (BOSS_SUMMARY_ONLY[kind]) {
+      var who = ctx.db.rows('People').filter(function (p) { return p.id === to; })[0];
+      if (who && (who.role === 'owner' || who.role === 'manager')) return;
+    }
     ctx.db.insert('Notifications', { id: ctx.env.randomId(), to: to, kind: kind, title: title, body: body, ref: ref || '', createdAt: ctx.now, readAt: '', emailedAt: '' });
   }
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -1971,6 +1981,296 @@
   else root.GJCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
+// ===== src/server/delivery.js =====
+/**
+ * Delivery days (owner, 17 Dec 2026).
+ *
+ * A staff member that Aakash or Varun allows (first: Harsh) can say in the morning "Today I am on delivery",
+ * with the state and the district / town (or "Other" in words). On that day:
+ *  - the app must have the phone's location, or there is no check-in (and no check-in = absent, as on any day);
+ *  - check-in and check-out are allowed anywhere and at any time; nothing is late or early, and there is no overtime;
+ *  - the worked time (check-in to check-out) short of the day's duty time is cut from the pay (pure minutes, no bank,
+ *    no violation);
+ *  - while the app is open, the phone sends its location every few minutes, and "Reached a stop" adds a photo;
+ *    the points are kept with the SERVER's time and can never be changed or deleted (no action exists for it);
+ *  - nobody is e-mailed or pushed about the day. If no location arrives for 15 minutes during the working day,
+ *    Aakash and Varun get an alert inside the app only ("no location since 14:10").
+ */
+(function (root) {
+  'use strict';
+  var req = (typeof require !== 'undefined') ? require : null;
+  var Cal = req ? req('../rules/calendar.js') : root.GJCalendar;
+  var Core = req ? req('./core.js') : root.GJCore;
+  var H = Core._;
+
+  var GAP_MINUTES = 15;          // no location for this long while on delivery: in-app alert to Aakash / Varun
+  var MAX_POINTS = 60;           // per request (the phone queues while offline)
+  var LATE_SENT_MS = 20 * 60000; // a point that reached the server this much after the phone took it: "sent late"
+  var JUMP_KMH = 150;            // faster than this between two points: "jump" (a wrong or faked reading)
+  var WEAK_M = 200;              // accuracy worse than this: "weak signal"
+
+  function setting(ctx, key) { var s = ctx.db.rows('Settings').filter(function (x) { return x.key === key; })[0]; return s ? s.value : ''; }
+  function boss(actor) { if (actor.role !== 'manager' && actor.role !== 'owner') H.fail('FORBIDDEN', 'Only Aakash or Varun can do this.'); }
+  function num(v, max) { return typeof v === 'number' && isFinite(v) && Math.abs(v) <= max; }
+  function hasLocation(a) { return !!a && num(a.lat, 90) && num(a.lng, 180) && !(a.lat === 0 && a.lng === 0); }
+  function distanceM(lat1, lng1, lat2, lng2) {
+    var R = 6371000, t = Math.PI / 180, dLat = (lat2 - lat1) * t, dLng = (lng2 - lng1) * t;
+    var x = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(lat1 * t) * Math.cos(lat2 * t) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return Math.round(2 * R * Math.asin(Math.sqrt(x)));
+  }
+  function timeOf(ms) { var d = new Date(ms + H.IST_OFFSET_MS); return ('0' + d.getUTCHours()).slice(-2) + ':' + ('0' + d.getUTCMinutes()).slice(-2); }
+
+  /** Who may go on delivery: Settings 'deliveryPeople' = JSON list of person ids. */
+  function allowedList(ctx) { try { var v = JSON.parse(setting(ctx, 'deliveryPeople') || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+  function allowed(ctx, personId) { return allowedList(ctx).indexOf(personId) !== -1; }
+
+  function dayOf(ctx, personId, date) {
+    return ctx.db.rows('DeliveryDays').filter(function (d) { return d.personId === personId && d.date === date && d.status !== 'Cancelled'; })[0] || null;
+  }
+  function punch(ctx, personId, date, kind) {
+    return ctx.db.rows('Punches').filter(function (p) { return p.personId === personId && p.date === date && p.kind === kind; })[0] || null;
+  }
+
+  function cleanText(v, max) { return String(v === undefined || v === null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max); }
+
+  /**
+   * Morning: "Today I am on delivery". Allowed staff only, before the check-in. The phone's location is required
+   * (it proves the location is on and allowed). Saying it again before the check-in changes the place.
+   */
+  function start(ctx, actor, a) {
+    return ctx.env.withLock(function () {
+      a = a || {};
+      if (actor.role !== 'staff') H.fail('FORBIDDEN', 'Only staff go on delivery in the app.');
+      if (!allowed(ctx, actor.id)) H.fail('FORBIDDEN', 'Delivery is not switched on for you. Ask Aakash.');
+      var date = H.today(ctx);
+      if (punch(ctx, actor.id, date, 'in')) H.fail('BLOCKED', 'You have already checked in today. Delivery is chosen before the check-in.');
+      var state = cleanText(a.state, 60), place = cleanText(a.place, 80), other = cleanText(a.placeOther, 120);
+      if (!state) H.fail('BLOCKED', 'Choose the state.');
+      if (!place && !other) H.fail('BLOCKED', 'Choose the district or town, or write the place under "Other".');
+      if (place === 'Other' && !other) H.fail('BLOCKED', 'Write the place under "Other".');
+      if (!hasLocation(a)) H.fail('LOCATION', 'Location is off or not allowed. Without location you cannot check in today, and a day with no check-in counts as leave without notice (absent).');
+      var had = dayOf(ctx, actor.id, date);
+      var row = { state: state, place: place === 'Other' ? '' : place, placeOther: other, googleShare: !!a.googleShare, updatedAt: ctx.now };
+      if (had) ctx.db.update('DeliveryDays', had.id, row);
+      else {
+        row.id = ctx.env.randomId(); row.personId = actor.id; row.date = date; row.startedAt = ctx.now; row.status = 'On';
+        ctx.db.insert('DeliveryDays', row);
+      }
+      var id = had ? had.id : row.id;
+      addPoint(ctx, actor.id, date, id, { lat: a.lat, lng: a.lng, accuracy: a.accuracy, clientAt: a.clientAt }, 'start', '', '');
+      H.audit(ctx, actor.id, had ? 'delivery.place' : 'delivery.start', id, { state: state, place: row.place || other });
+      return { id: id, date: date, state: state, place: row.place, placeOther: other };
+    });
+  }
+
+  /** A day on delivery that the person turned back before the check-in (chose it by mistake). */
+  function cancel(ctx, actor) {
+    return ctx.env.withLock(function () {
+      var date = H.today(ctx), d = dayOf(ctx, actor.id, date);
+      if (!d) H.fail('NOT_FOUND', 'You are not on delivery today.');
+      if (punch(ctx, actor.id, date, 'in')) H.fail('BLOCKED', 'You have already checked in on delivery. Ask Aakash to change it.');
+      ctx.db.update('DeliveryDays', d.id, { status: 'Cancelled', updatedAt: ctx.now });
+      H.audit(ctx, actor.id, 'delivery.cancel', d.id, {});
+      return { cancelled: true };
+    });
+  }
+
+  /** One location point (server time). Flags: weak signal, sent late (offline), jump (impossible speed). */
+  function addPoint(ctx, personId, date, dayId, p, kind, photoId, note) {
+    var flags = [];
+    var acc = num(p.accuracy, 1e6) && p.accuracy >= 0 ? Math.round(p.accuracy) : '';
+    var clientAt = num(p.clientAt, 1e14) ? Math.round(p.clientAt) : '';
+    if (acc !== '' && acc > WEAK_M) flags.push('weak-signal');
+    if (clientAt !== '' && ctx.now - clientAt > LATE_SENT_MS) flags.push('sent-late');
+    if (clientAt !== '' && clientAt - ctx.now > 5 * 60000) flags.push('phone-clock-ahead');
+    var prev = ctx.db.rows('DeliveryPoints').filter(function (x) { return x.dayId === dayId && x.lat !== ''; });
+    prev = prev[prev.length - 1];
+    var when = clientAt !== '' && clientAt <= ctx.now && ctx.now - clientAt < 6 * 3600000 ? clientAt : ctx.now; // the moment it was taken (never in the future)
+    if (prev) {
+      var km = distanceM(prev.lat, prev.lng, p.lat, p.lng) / 1000, hours = Math.max(when - (prev.takenAt || prev.at), 60000) / 3600000;
+      if (km > 1 && km / hours > JUMP_KMH) flags.push('jump');
+    }
+    var row = { id: ctx.env.randomId(), personId: personId, date: date, dayId: dayId, kind: kind, at: ctx.now, takenAt: when, clientAt: clientAt,
+      lat: Math.round(p.lat * 1e6) / 1e6, lng: Math.round(p.lng * 1e6) / 1e6, accuracy: acc, photoId: photoId || '', note: cleanText(note, 300), flag: flags.join(',') };
+    ctx.db.insert('DeliveryPoints', row);
+    return row;
+  }
+
+  /**
+   * The phone sends what it recorded (a queue, oldest first). Only on the person's own delivery day, after the
+   * check-in and before the check-out (a few minutes of slack for the queue). Nothing can be changed afterwards.
+   */
+  function track(ctx, actor, a) {
+    return ctx.env.withLock(function () {
+      a = a || {};
+      var date = H.today(ctx), d = dayOf(ctx, actor.id, date);
+      if (!d) H.fail('NOT_FOUND', 'You are not on delivery today.');
+      var pin = punch(ctx, actor.id, date, 'in'), pout = punch(ctx, actor.id, date, 'out');
+      if (!pin) H.fail('BLOCKED', 'Check in first.');
+      var list = Array.isArray(a.points) ? a.points.slice(0, MAX_POINTS) : [];
+      var kept = 0;
+      list.forEach(function (p) {
+        if (!hasLocation(p)) return;
+        if (num(p.clientAt, 1e14) && (p.clientAt < pin.at - 60000 || (pout && p.clientAt > pout.at + 60000))) return; // outside the working time
+        addPoint(ctx, actor.id, date, d.id, p, 'track', '', '');
+        kept += 1;
+      });
+      if (a.stop) {
+        var s = a.stop;
+        if (!hasLocation(s)) H.fail('LOCATION', 'The phone gave no location. Turn the location on and try again.');
+        if (pout) H.fail('BLOCKED', 'You have already checked out today.');
+        addPoint(ctx, actor.id, date, d.id, s, 'stop', a.photoId || '', s.note);
+        kept += 1;
+      }
+      return { kept: kept, at: ctx.now };
+    });
+  }
+
+  /**
+   * The day as a timeline, like Google Timeline: stays (same place for 5 min or more), moves, gaps (no location
+   * for 15 min or more: app closed, phone off or location off), stops with photos, check-in and check-out.
+   * Staff see their own; Aakash and Varun see everybody's.
+   */
+  function timeline(ctx, actor, a) {
+    a = a || {};
+    var personId = actor.role === 'staff' ? actor.id : (a.personId || '');
+    var date = a.date || H.today(ctx);
+    if (!Cal.isDate(date)) H.fail('BLOCKED', 'Pick an exact date.');
+    var person = H.find(ctx, 'People', personId);
+    if (!person) H.fail('NOT_FOUND', 'No such person.');
+    var d = dayOf(ctx, personId, date);
+    var days = ctx.db.rows('DeliveryDays').filter(function (x) { return x.personId === personId && x.status !== 'Cancelled'; })
+      .map(function (x) { return x.date; }).sort().reverse().slice(0, 60);
+    if (!d) return { person: { id: person.id, name: person.name }, date: date, onDelivery: false, days: days };
+    var pts = ctx.db.rows('DeliveryPoints').filter(function (x) { return x.dayId === d.id; })
+      .sort(function (x, y) { return (x.takenAt || x.at) - (y.takenAt || y.at); });
+    var pin = punch(ctx, personId, date, 'in'), pout = punch(ctx, personId, date, 'out');
+    var raw = pts.map(function (x) {
+      return { t: x.takenAt || x.at, at: x.at, lat: x.lat, lng: x.lng, acc: x.accuracy, kind: x.kind, photoId: x.photoId, note: x.note, flag: x.flag };
+    });
+    if (pin && pin.lat !== '') raw.push({ t: pin.at, at: pin.at, lat: pin.lat, lng: pin.lng, acc: pin.accuracy, kind: 'in', photoId: pin.photoId, note: '', flag: '' });
+    if (pout && pout.lat !== '') raw.push({ t: pout.at, at: pout.at, lat: pout.lat, lng: pout.lng, acc: pout.accuracy, kind: 'out', photoId: pout.photoId, note: '', flag: '' });
+    raw.sort(function (x, y) { return x.t - y.t; });
+    // A point flagged as an impossible jump is listed, but not used for the route or the distance.
+    var route = raw.filter(function (p) { return !/jump/.test(p.flag || ''); });
+    var end = pout ? pout.at : Math.min(ctx.now, Core.toMs(date, '23:59'));
+    var segs = [], km = 0;
+    var STAY_M = 150;
+    for (var i = 0; i < route.length; i++) {
+      var p = route[i], last = segs[segs.length - 1];
+      if (i > 0) {
+        var q = route[i - 1], gap = p.t - q.t;
+        if (gap >= GAP_MINUTES * 60000 && q.t >= (pin ? pin.at : 0) - 60000) segs.push({ type: 'gap', from: q.t, to: p.t });
+        var dm = distanceM(q.lat, q.lng, p.lat, p.lng); if (dm > 30) km += dm / 1000;
+        last = segs[segs.length - 1];
+      }
+      if (last && last.type === 'stay' && distanceM(last.lat, last.lng, p.lat, p.lng) <= STAY_M) {
+        last.to = p.t; last.n += 1; if (p.photoId || p.kind === 'stop' || p.kind === 'in' || p.kind === 'out') last.events.push(p);
+        continue;
+      }
+      if (last && last.type === 'move') { last.to = p.t; last.path.push([p.lat, p.lng]); }
+      segs.push({ type: 'stay', from: p.t, to: p.t, lat: p.lat, lng: p.lng, n: 1, events: (p.photoId || p.kind === 'stop' || p.kind === 'in' || p.kind === 'out') ? [p] : [] });
+    }
+    // A "stay" of one point between moves is part of the journey.
+    var out = [];
+    segs.forEach(function (s) {
+      if (s.type === 'stay' && s.to - s.from < 5 * 60000 && !s.events.length) {
+        var prev = out[out.length - 1];
+        if (prev && prev.type === 'move') { prev.to = s.to; prev.path.push([s.lat, s.lng]); return; }
+        out.push({ type: 'move', from: s.from, to: s.to, path: [[s.lat, s.lng]] }); return;
+      }
+      out.push(s);
+    });
+    // If nothing has come in for the last 15 minutes of the working time, that is a gap too (still open).
+    var lastT = raw.length ? raw[raw.length - 1].t : (pin ? pin.at : 0);
+    if (pin && !pout && ctx.now - lastT >= GAP_MINUTES * 60000) out.push({ type: 'gap', from: lastT, to: ctx.now, open: true });
+    var gaps = out.filter(function (s) { return s.type === 'gap'; });
+    return {
+      person: { id: person.id, name: person.name }, date: date, onDelivery: true, days: days,
+      place: { state: d.state, place: d.place, other: d.placeOther }, googleShare: !!d.googleShare,
+      checkInAt: pin ? pin.at : '', checkOutAt: pout ? pout.at : '', lastPointAt: lastT || '',
+      points: raw.map(function (p) { return { t: p.t, lat: p.lat, lng: p.lng, acc: p.acc, kind: p.kind, flag: p.flag, photoId: p.photoId ? p.photoId : '', note: p.note }; }),
+      segments: out, km: Math.round(km * 10) / 10,
+      gapMinutes: gaps.reduce(function (s, g) { return s + Math.round((g.to - g.from) / 60000); }, 0),
+      flags: raw.filter(function (p) { return p.flag; }).length
+    };
+  }
+
+  /** Aakash / Varun: switch delivery on or off for a staff member. */
+  function setAllowed(ctx, actor, a) {
+    return ctx.env.withLock(function () {
+      boss(actor);
+      var p = H.find(ctx, 'People', a && a.personId);
+      if (!p || p.role !== 'staff') H.fail('NOT_FOUND', 'No such staff member.');
+      var list = allowedList(ctx).filter(function (x) { return x !== p.id; });
+      if (a.on) list.push(p.id);
+      var text = JSON.stringify(list);
+      if (ctx.db.rows('Settings').some(function (x) { return x.key === 'deliveryPeople'; })) ctx.db.update('Settings', 'deliveryPeople', { value: text, updatedAt: ctx.now, updatedBy: actor.id });
+      else ctx.db.insert('Settings', { key: 'deliveryPeople', value: text, updatedAt: ctx.now, updatedBy: actor.id });
+      H.audit(ctx, actor.id, a.on ? 'delivery.allow' : 'delivery.disallow', p.id, {});
+      return { people: list };
+    });
+  }
+  function staffList(ctx, actor) {
+    boss(actor);
+    var on = allowedList(ctx);
+    return { people: ctx.db.rows('People').filter(function (p) { return p.role === 'staff' && p.active !== false; }).map(function (p) { return { id: p.id, name: p.name, group: p.group, on: on.indexOf(p.id) !== -1 }; }) };
+  }
+
+  /** Today's delivery state for the person's own Today screen. */
+  function mine(ctx, actor) {
+    var date = H.today(ctx), d = dayOf(ctx, actor.id, date);
+    var can = actor.role === 'staff' && allowed(ctx, actor.id);
+    if (!can && !d) return null;
+    var lastPt = d ? ctx.db.rows('DeliveryPoints').filter(function (x) { return x.dayId === d.id; }).reduce(function (m, x) { return Math.max(m, x.at); }, 0) : 0;
+    return { allowed: can, on: !!d, id: d ? d.id : '', state: d ? d.state : '', place: d ? (d.place || d.placeOther) : '', lastPointAt: lastPt || '' };
+  }
+
+  /**
+   * Timed check (with the e-mail job, every few minutes): someone on delivery, checked in and not out, and no
+   * location for 15 minutes or more. Aakash and Varun get ONE in-app alert per silence (no e-mail, no push).
+   */
+  function watch(ctx) {
+    var date = H.today(ctx), n = 0, hour = new Date(ctx.now + H.IST_OFFSET_MS).getUTCHours();
+    if (hour < 6 || hour >= 22) return 0;
+    ctx.db.rows('DeliveryDays').forEach(function (d) {
+      if (d.date !== date || d.status === 'Cancelled') return;
+      var pin = punch(ctx, d.personId, date, 'in'), pout = punch(ctx, d.personId, date, 'out');
+      if (!pin || pout) return;
+      var last = ctx.db.rows('DeliveryPoints').filter(function (x) { return x.dayId === d.id; }).reduce(function (m, x) { return Math.max(m, x.at); }, pin.at);
+      if (ctx.now - last < GAP_MINUTES * 60000) return;
+      var ref = 'gap:' + d.id + ':' + last;
+      if (ctx.db.rows('Notifications').some(function (x) { return x.ref === ref; })) return; // one alert per silence
+      var who = H.find(ctx, 'People', d.personId), name = who ? who.name : d.personId;
+      H.byRole(ctx, 'manager').concat(H.byRole(ctx, 'owner')).forEach(function (m) {
+        ctx.db.insert('Notifications', { id: ctx.env.randomId(), to: m.id, kind: 'delivery-gap', title: name + ': no location since ' + timeOf(last),
+          body: 'On delivery (' + (d.place || d.placeOther || d.state) + '). The app is closed, the phone is off or the location is off. See the timeline.', ref: ref,
+          createdAt: ctx.now, readAt: '', emailedAt: -3 }); // -3: in the app only, never e-mailed
+      });
+      n += 1;
+    });
+    return n;
+  }
+
+  /** For the daily summary: who was on delivery and how the day went. */
+  function summaryLines(ctx, date) {
+    return ctx.db.rows('DeliveryDays').filter(function (d) { return d.date === date && d.status !== 'Cancelled'; }).map(function (d) {
+      var who = H.find(ctx, 'People', d.personId), t = timeline(ctx, { role: 'owner', id: 'system' }, { personId: d.personId, date: date });
+      var span = t.checkInAt ? timeOf(t.checkInAt) + '–' + (t.checkOutAt ? timeOf(t.checkOutAt) : 'no check-out') : 'no check-in';
+      return (who ? who.name : d.personId) + ' (' + (d.place || d.placeOther) + ', ' + d.state + '): ' + span + ', about ' + t.km + ' km' +
+        (t.gapMinutes ? ', no location for ' + t.gapMinutes + ' min' : '') + (t.flags ? ', ' + t.flags + ' doubtful point(s)' : '');
+    });
+  }
+
+  /** Is this a delivery day for the person? (Used by attendance: no late / early, no shop area.) */
+  function isOn(ctx, personId, date) { return !!dayOf(ctx, personId, date); }
+
+  var api = { start: start, cancel: cancel, track: track, timeline: timeline, setAllowed: setAllowed, staffList: staffList, mine: mine, watch: watch,
+    summaryLines: summaryLines, isOn: isOn, allowed: allowed, hasLocation: hasLocation, GAP_MINUTES: GAP_MINUTES };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.GJDelivery = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
 // ===== src/server/attendance.js =====
 /**
  * Attendance: check-in / check-out, informed late / early requests, going out,
@@ -1985,10 +2285,12 @@
   var Leave = req ? req('../rules/leave.js') : root.GJLeave;
   var Minutes = req ? req('../rules/minutes.js') : root.GJMinutes;
   var Core = req ? req('./core.js') : root.GJCore;
+  var Delivery = req ? req('./delivery.js') : root.GJDelivery;
   var H = Core._;
 
   var HALF_DAY_MINUTES = 270;       // owner: a half day is any 4 h 30 min
   var SHOP_RADIUS_M = 50;
+  var ACCURACY_CREDIT_M = 30; // owner 17 Dec 2026: a reading within 50 m is fine; the phone's own error is allowed up to 30 m more
 
   function hhmmToMin(t) { var a = t.split(':'); return +a[0] * 60 + +a[1]; }
   function minToHhmm(m) { return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2); }
@@ -2270,7 +2572,10 @@
       var person = H.find(ctx, 'People', actor.id), date = H.today(ctx);
       if (punchesToday(ctx, actor.id, date, 'in').length) H.fail('BLOCKED', 'You have already checked in today.');
       var day = expectedDay(ctx, person, date);
-      var where = placeOf(ctx, a), flag = where.flag, distance = where.distance;
+      // Owner 17 Dec 2026: on a delivery day the check-in is allowed anywhere and at any time, but never without the location.
+      var onDelivery = Delivery.isOn(ctx, actor.id, date);
+      if (onDelivery && !Delivery.hasLocation(a)) H.fail('LOCATION', 'Location is off or not allowed. On a delivery day you cannot check in without location. With no check-in, the day counts as leave without notice (absent).');
+      var where = onDelivery ? { flag: ['delivery'], distance: '' } : placeOf(ctx, a), flag = where.flag, distance = where.distance;
       if (day.fullLeave || Cal.isRosterOff(person, date) || H.closedSet(ctx)[date]) flag.push('off-day');
       var punch = { id: ctx.env.randomId(), personId: actor.id, date: date, kind: 'in', at: ctx.now, photoId: a.photoId || '',
         lat: a.lat === undefined ? '' : a.lat, lng: a.lng === undefined ? '' : a.lng, accuracy: a.accuracy === undefined ? '' : a.accuracy,
@@ -2287,7 +2592,7 @@
 
       recountDay(ctx, actor.id, date);
       var counted = ctx.db.rows('DayMinutes').filter(function (m) { return m.personId === actor.id && m.date === date && m.kind === 'late' && m.minutes > 0; })[0] || null;
-      var late = counted ? counted.minutes : !dayCounts(ctx, actor.id, date) ? 0 : Math.min(uncovered(day.start, nowMin(ctx), day.win), uncovered(day.start, day.end, day.win));
+      var late = counted ? counted.minutes : (onDelivery || !dayCounts(ctx, actor.id, date)) ? 0 : Math.min(uncovered(day.start, nowMin(ctx), day.win), uncovered(day.start, day.end, day.win));
       H.audit(ctx, actor.id, 'punch.in', punch.id, { late: late, flag: punch.flag });
       return { id: punch.id, at: ctx.now, lateMinutes: Math.max(0, late), informed: counted ? counted.informed : null, flag: punch.flag, distance: distance };
     });
@@ -2305,7 +2610,10 @@
       var pt = null; try { pt = JSON.parse(shop); } catch (e) { pt = null; } // a cell damaged by hand must not stop every check-in
       if (pt && typeof pt.lat === 'number' && typeof pt.lng === 'number') {
         distance = distanceM(pt.lat, pt.lng, a.lat, a.lng);
-        if (distance > SHOP_RADIUS_M) flag.push('outside-shop-area');
+        // Owner 17 Dec 2026: alerts came for people standing in the shop. A phone reading of "60 m, give or take
+        // 40 m" may well be inside: the error the phone itself reports is allowed, up to 30 m on top of the 50 m.
+        var credit = a.accuracy === '' ? 0 : Math.min(a.accuracy, ACCURACY_CREDIT_M);
+        if (distance > SHOP_RADIUS_M + credit) flag.push('outside-shop-area');
       } else flag.push('shop-location-not-set');
     } else if (shop) flag.push('no-location');
     return { flag: flag, distance: distance };
@@ -2320,17 +2628,12 @@
       if (open) H.fail('BLOCKED', 'You are marked as out. Tap I’m back first.');
       var day = expectedDay(ctx, person, date);
       a = a || {};
-      var where = placeOf(ctx, a);
+      var where = Delivery.isOn(ctx, actor.id, date) ? { flag: ['delivery'], distance: '' } : placeOf(ctx, a);
       var punch = { id: ctx.env.randomId(), personId: actor.id, date: date, kind: 'out', at: ctx.now, photoId: a.photoId || '', lat: a.lat === undefined ? '' : a.lat,
         lng: a.lng === undefined ? '' : a.lng, accuracy: a.accuracy === undefined ? '' : a.accuracy, distance: where.distance, deviceId: actor.deviceId || '', flag: where.flag.join(','), note: '' };
       ctx.db.insert('Punches', punch);
-      // A check-out away from the shop (or with the location switched off) is told to Aakash and Varun at once, with the photo to look at.
-      // Not for a check-out entered by Varun / Aakash (forgotten check-out, sent home early): no phone, no location.
-      if (!a.byHand && (where.flag.indexOf('outside-shop-area') !== -1 || where.flag.indexOf('no-location') !== -1))
-        ctx.db.rows('People').filter(function (m) { return m.active !== false && (m.role === 'manager' || m.role === 'owner'); }).forEach(function (m) {
-          H.notify(ctx, m.id, 'checkout', 'Check-out away from the shop: ' + person.name,
-            (where.distance !== '' ? 'About ' + where.distance + ' m from the shop.' : 'The phone gave no location.') + ' Look at the check-out photo in "Today at GJ".', punch.id);
-        });
+      // Owner 17 Dec 2026 (fewer alerts): a check-out away from the shop or with the location off is no longer an alert of its own.
+      // It is shown in "Today at GJ" (with the photo) and listed in the one daily summary.
       var now = nowMin(ctx), early = uncovered(now, day.end, day.win);
       recountDay(ctx, actor.id, date);
       H.audit(ctx, actor.id, 'punch.out', punch.id, { early: Math.max(0, early) });
@@ -2654,6 +2957,16 @@
     if (!pin) return out;
     var day = expectedDay(ctx, person, date), counts = dayCounts(ctx, id, date);
     var minOf = function (p) { var d = new Date(p.at + H.IST_OFFSET_MS); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+    // Owner 17 Dec 2026: a delivery day has no late and no early. The time worked (check-in to check-out) short of the
+    // day's duty time is cut, minute for minute; more time is not overtime. Nothing is counted before the check-out.
+    if (counts && Delivery.isOn(ctx, id, date)) {
+      if (pout && String(pout.flag || '').indexOf('sent-home-early') === -1) {
+        var due = uncovered(day.start, day.end, day.win), worked = Math.max(0, Math.round((pout.at - pin.at) / 60000));
+        var short = Math.max(0, due - worked);
+        out.push({ kind: 'delivery', minutes: short, informed: true, statedMinutes: '', source: pout.id, shortId: '' });
+      }
+      return out;
+    }
     if (counts) {
       var cin = minOf(pin), late = Math.min(uncovered(day.start, cin, day.win), uncovered(day.start, day.end, day.win));
       if (late > Minutes.DEFAULTS.lateGraceMinutes) {
@@ -2764,6 +3077,11 @@
     var used = 0, beyondInformed = 0;
     run.lines.forEach(function (l, i) { if (s.events[i].informed) beyondInformed += l.beyondBank; used += l.fromBank; });
     run.beyondInformed = beyondInformed;
+    // Delivery days: the short time is cut minute for minute (no bank, no violation).
+    var del = ctx.db.rows('DayMinutes').filter(function (m) { return m.personId === personId && Cal.monthKey(m.date) === monthKey && m.minutes > 0 && m.kind === 'delivery' && !shut[m.date]; });
+    run.deliveryMinutes = del.reduce(function (t, m) { return t + m.minutes; }, 0);
+    run.deliveryDays = del.map(function (m) { return { date: m.date, minutes: m.minutes }; });
+    run.deliveryDeducted = Math.round(run.deliveryMinutes * run.ratePerMinute);
     return { run: run, events: s.events, converted: s.converted, pay: pay || null, dutyHours: dutyHours };
   }
 
@@ -2857,6 +3175,7 @@
       lines.push(parts.join(' + ') + (parts.length > 1 ? ' = ' + quota.daysCut + ' day(s)' : '') + ' × Rs ' + Math.round(quota.dayRate) + ' = Rs ' + quota.wouldBeDeducted);
     }
     if (salary && mm.run.beyondBankMinutes > 0) lines.push(mm.run.beyondBankMinutes + ' min beyond bank × Rs ' + mm.run.ratePerMinute.toFixed(2) + ' = Rs ' + mm.run.wouldBeDeducted);
+    if (salary && mm.run.deliveryMinutes > 0) lines.push(mm.run.deliveryMinutes + ' min short on delivery days × Rs ' + mm.run.ratePerMinute.toFixed(2) + ' = Rs ' + mm.run.deliveryDeducted);
     return {
       month: monthKey, personId: personId, name: person.name, onPayroll: !person.noQuota,
       leaves: { total: quota.total, free: Leave.CFG.freeLeaves, left: quota.left, rosterSundays: quota.rosterSundays, taken: quota.leavesTaken,
@@ -2876,7 +3195,8 @@
       }),
       violations: violations.map(function (v) { return { id: v.id, date: v.date, rule: v.rule, source: v.source, note: v.source === 'manual' ? v.note : '', disputeState: v.disputeState, createdAt: v.createdAt }; }),
       ladder: ladder,
-      wouldBeDeducted: salary ? { lines: lines, total: quota.wouldBeDeducted + mm.run.wouldBeDeducted,
+      delivery: { minutes: mm.run.deliveryMinutes, days: mm.run.deliveryDays },
+      wouldBeDeducted: salary ? { lines: lines, total: quota.wouldBeDeducted + mm.run.wouldBeDeducted + mm.run.deliveryDeducted,
         label: 'Estimate as per company rules. Final salary is decided by management.' } : null
     };
   }
@@ -4045,8 +4365,8 @@
   var MAX_SUBS = 3;                                    // phones / browsers per person
   // Info-only alerts that the bosses see in the app but are not pushed for (the same idea as the owner's e-mail rule of 30 Nov 2026).
   var NOT_PUSHED = {
-    manager: { violation: 1, withdrawn: 1, incident: 1 },
-    owner: { violation: 1, absent: 1, withdrawn: 1, incident: 1 }
+    manager: { violation: 1, withdrawn: 1, incident: 1, 'delivery-gap': 1 },
+    owner: { violation: 1, absent: 1, withdrawn: 1, incident: 1, 'delivery-gap': 1 }
   };
   // Push services of Chrome / Android, Firefox, Edge / Windows and Safari / iPhone. Nothing else is ever called.
   var HOSTS = /^https:\/\/(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|[a-z0-9.-]+\.notify\.windows\.com|web\.push\.apple\.com|[a-z0-9.-]+\.push\.apple\.com)\//;
@@ -4191,6 +4511,7 @@
   var Core = req ? req('./core.js') : root.GJCore;
   var Att = req ? req('./attendance.js') : root.GJAttendance;
   var Views = req ? req('./views.js') : root.GJViews;
+  var Delivery = req ? req('./delivery.js') : root.GJDelivery;
   var H = Core._;
 
   var DEFAULT_REMINDER_HOURS = 2; // owner, 20 Nov 2026
@@ -4203,6 +4524,7 @@
     if (!had) H.notify(ctx, to, kind, title, body, ref);
     return !had;
   }
+  function sameDay(a, b) { return new Date(a + H.IST_OFFSET_MS).toISOString().slice(0, 10) === new Date(b + H.IST_OFFSET_MS).toISOString().slice(0, 10); }
   function timeOf(ms) { var d = new Date(ms + H.IST_OFFSET_MS); return ('0' + d.getUTCHours()).slice(-2) + ':' + ('0' + d.getUTCMinutes()).slice(-2); }
 
   /** One digest email per person for everything not yet emailed. In-app alerts work even with no email. */
@@ -4279,6 +4601,7 @@
       if (!asker || asker.active === false) return; // the person has left: nothing to remind about
       var last = r.remindedAt || r.submittedAt;
       if (ctx.now - last < gap) return;
+      if (r.remindedAt && sameDay(r.remindedAt, ctx.now)) return; // owner 17 Dec 2026: one reminder a day per request, not every 2 hours
       var who = [];
       if (r.route === 'aakash') who = who.concat(H.deciders(ctx)); // Varun too while Aakash is on leave
       if (r.route === 'special' && r.approvals.aakash !== 'yes') who = who.concat(H.byRole(ctx, 'manager'));
@@ -4292,6 +4615,7 @@
       if (q.status !== 'Pending' || gonePeople[q.personId] || H.lockedMonths(ctx)[Cal.monthKey(q.date)]) return;
       var last = q.remindedAt || q.submittedAt;
       if (ctx.now - last < gap) return;
+      if (q.remindedAt && sameDay(q.remindedAt, ctx.now)) return;
       H.deciders(ctx).forEach(function (m) { H.notify(ctx, m.id, 'reminder', 'Reminder: late / early request waiting', names[q.personId] + ': ' + q.date + ' ' + q.time, q.id); });
       ctx.db.update('ShortRequests', q.id, { remindedAt: ctx.now });
       n += 1;
@@ -4356,8 +4680,22 @@
     var noOut = b.people.filter(function (p) { return p.checkInAt && !p.checkOutAt; }).map(function (p) { return p.name; });
     var lines = ['On leave: ' + (leave.join(', ') || 'none'), 'Late: ' + (late.join(', ') || 'none'), 'Absent with no request: ' + (absent.join(', ') || 'none'),
       'No check-out yet: ' + (noOut.join(', ') || 'none')];
+    // Owner 17 Dec 2026: what used to be one alert each now comes here, once a day.
+    var names = {}; ctx.db.rows('People').forEach(function (p) { names[p.id] = p.name; });
+    var dayStart = Core.toMs(date, '00:00');
+    var vio = ctx.db.rows('Violations').filter(function (v) { return v.createdAt >= dayStart && v.disputeState !== 'removed'; })
+      .map(function (v) { return names[v.personId] + ' (' + H.ruleLabel(v.rule) + ', ' + v.date.slice(8) + '-' + v.date.slice(5, 7) + ')'; });
+    var back = ctx.db.rows('Notifications').filter(function (n) { return n.kind === 'withdrawn' && n.createdAt >= dayStart && names[n.to]; })
+      .map(function (n) { return names[n.to] + ' (' + String(n.body || '').split(' (')[0] + ')'; });
+    var away = ctx.db.rows('Punches').filter(function (p) { return p.date === date && /outside-shop-area|no-location/.test(String(p.flag || '')); })
+      .map(function (p) { return names[p.personId] + ' ' + (p.kind === 'in' ? 'check-in' : 'check-out') + ' ' + (p.distance !== '' ? p.distance + ' m away' : 'location off'); });
+    lines.push('Violations recorded today: ' + (vio.join(', ') || 'none'));
+    if (back.length) lines.push('Violations withdrawn today: ' + back.join(', '));
+    lines.push('Away from the shop / location off: ' + (away.join(', ') || 'none'));
+    var del = Delivery.summaryLines(ctx, date);
+    if (del.length) lines.push('On delivery: ' + del.join('; '));
     if (hurt.length) lines.push('DAMAGED ROWS in the Sheet (edited by hand, ignored by the app until repaired): ' + hurt.join(', '));
-    H.byRole(ctx, 'owner').forEach(function (o) { once(ctx, o.id, 'daily-summary', date, 'Daily summary ' + date, lines.join('\n  ')); });
+    H.byRole(ctx, 'owner').concat(H.byRole(ctx, 'manager')).forEach(function (o) { once(ctx, o.id, 'daily-summary', date, 'Daily summary ' + date, lines.join('\n  ')); });
     // A missing check-out is flagged for Aakash the next morning.
     if (noOut.length) H.byRole(ctx, 'manager').forEach(function (m) { once(ctx, m.id, 'missing-checkout', date, 'Missing check-out', noOut.join(', ') + ' on ' + date + '. Please fix.'); });
     return { absent: absent, summary: lines };
@@ -4365,6 +4703,7 @@
 
   function run(ctx, job, mailer) {
     if (job === 'emails') return sendEmails(ctx, mailer);
+    if (job === 'deliveryWatch') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return Delivery.watch(ctx); });
     if (job === 'hourly') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return { reminders: reminders(ctx), warnings: warnings(ctx) }; });
     if (job === 'evening') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return eveningBefore(ctx); });
     if (job === 'endOfDay') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return endOfDay(ctx); });
@@ -4389,13 +4728,14 @@
   'use strict';
   var Core = (typeof require !== 'undefined') ? require('./core.js') : root.GJCore;
   var Att = (typeof require !== 'undefined') ? require('./attendance.js') : root.GJAttendance;
+  var Delivery = (typeof require !== 'undefined') ? require('./delivery.js') : root.GJDelivery;
   var Admin = (typeof require !== 'undefined') ? require('./admin.js') : root.GJAdmin;
   var Views = (typeof require !== 'undefined') ? require('./views.js') : root.GJViews;
   var Progress = (typeof require !== 'undefined') ? require('./progress.js') : root.GJProgressSrv;
   var Push = (typeof require !== 'undefined') ? require('./push.js') : root.GJPush;
 
   var MIN_CLIENT_VERSION = 1; // version gate: an old cached app must update before it can do anything
-  var SERVER_VERSION = 13;    // goes up with every server release; the phone shows it under More
+  var SERVER_VERSION = 14;    // goes up with every server release; the phone shows it under More
   var Schema = (typeof require !== 'undefined') ? require('./schema.js') : root.GJSchema;
   var Leave = (typeof require !== 'undefined') ? require('../rules/leave.js') : root.GJLeave;
 
@@ -4464,6 +4804,13 @@
       if (a.date !== undefined && a.date !== '' && !(typeof a.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(a.date))) throw err('BLOCKED', 'Pick an exact date.');
       return Att.effectOf(ctx, actor.id, a.kind, minutes, a.date);
     },
+    // Owner 17 Dec 2026: delivery days.
+    deliveryStart: function (ctx, actor, a) { return Delivery.start(ctx, actor, a); },
+    deliveryCancel: function (ctx, actor) { return Delivery.cancel(ctx, actor); },
+    deliveryTrack: function (ctx, actor, a) { return Delivery.track(ctx, actor, a); },
+    deliveryTimeline: function (ctx, actor, a) { return Delivery.timeline(ctx, actor, a); },
+    deliveryStaff: function (ctx, actor) { return Delivery.staffList(ctx, actor); },
+    deliverySet: function (ctx, actor, a) { return Delivery.setAllowed(ctx, actor, a); },
     decideShort: function (ctx, actor, a) { return Att.decideShort(ctx, actor, a.id, !!a.approve, a.reason); },
     checkIn: function (ctx, actor, a) {
       // a = what PREPARE.checkIn made of the phone's request. Inside the server lock, on fresh data:
@@ -4475,7 +4822,12 @@
     photo: function (ctx, actor, a) {
       if (typeof a.id !== 'string' || !a.id) throw err('NOT_FOUND', 'No such photo.');
       var p = ctx.db.rows('Punches').filter(function (x) { return x.photoId === a.id || x.thumbId === a.id; })[0];
-      if (!p) throw err('NOT_FOUND', 'No such photo.');
+      if (!p) { // a delivery stop photo: the person and Aakash / Varun
+        var dp = ctx.db.rows('DeliveryPoints').filter(function (x) { return x.photoId === a.id; })[0];
+        if (!dp) throw err('NOT_FOUND', 'No such photo.');
+        if (!(actor.role !== 'staff' || dp.personId === actor.id)) throw err('FORBIDDEN', 'You cannot see this photo.');
+        return { data: ctx.env.readPhoto(a.id) };
+      }
       var isThumbToday = p.thumbId === a.id && p.date === Core._.today(ctx);   // "Today at GJ": everyone
       if (!(isThumbToday || actor.role !== 'staff' || p.personId === actor.id)) throw err('FORBIDDEN', 'You cannot see this photo.');
       if (p.thumbId === a.id) {
@@ -4527,6 +4879,7 @@
       var self = ctx.db.rows('People').filter(function (x) { return x.id === actor.id; })[0];
       var duty = self ? Core._.dutyOn(ctx, self, date) : null;
       return { date: date, serverTime: ctx.now, duty: duty ? { start: duty.start, end: duty.end } : null, hints: Att.hints(ctx, actor.id), checkIn: pick('in'), checkOut: pick('out'),
+        delivery: Delivery.mine(ctx, actor),
         outing: outing ? outView(outing) : null, outingsBack: open.filter(function (o) { return o !== outing && o.status === 'Back'; }).map(outView),
         // Today's and all coming late / early requests, so one sent for another day does not vanish from sight.
         shorts: mine('ShortRequests', true).filter(function (q) { return q.status === 'Pending' || q.status === 'Approved' || (q.status === 'Rejected' && q.date === date); })
@@ -4659,10 +5012,11 @@
   // Actions that only read. Everything else changes data and runs, from start to end, inside the server lock.
   var READ_ONLY = { violations: 1, me: 1, previewLeave: 1, myLeaves: 1, pending: 1, effect: 1, photo: 1, myMonth: 1, today: 1, approvals: 1, incidentItems: 1,
     disputes: 1, staffLeaves: 1, getSettings: 1, restrictions: 1, board: 1, todayAtGJ: 1, inShopNow: 1, calendar: 1, myRestrictions: 1, monthReport: 1, devices: 1, notifications: 1, progress: 1,
-    pushKey: 1, pushSubscribe: 1, pushUnsubscribe: 1, pushStatus: 1, pushFlush: 1, batch: 1 };
+    pushKey: 1, pushSubscribe: 1, pushUnsubscribe: 1, pushStatus: 1, pushFlush: 1, batch: 1, deliveryTimeline: 1, deliveryStaff: 1 };
   var JPEG = /^data:image\/jpeg;base64,[A-Za-z0-9+\/]+=*$/;
   var TEXT_ARGS = ['reason', 'note', 'text', 'reasonText', 'overrideReason', 'label', 'deviceLabel', 'reasonCode', 'email', 'phone', 'halfStart', 'photoId', 'name', 'group',
-    'dutyStart', 'dutyEnd', 'time', 'date', 'month', 'item', 'from', 'to', 'correctedTime', 'calledAt', 'joinedOn', 'kind', 'forPersonId', 'personId', 'id', 'key', 'endpoint'];
+    'dutyStart', 'dutyEnd', 'time', 'date', 'month', 'item', 'from', 'to', 'correctedTime', 'calledAt', 'joinedOn', 'kind', 'forPersonId', 'personId', 'id', 'key', 'endpoint',
+    'state', 'place', 'placeOther'];
   var TEXT_MAX = 2000, LIST_MAX = 400, TOTAL_MAX = 12000; // one request, without its photo, is never bigger than this
 
   /** Slow work that must not hold the lock: the photo upload. Runs after sign-in is checked, before the lock. */
@@ -4678,6 +5032,15 @@
       var stamp = Core._.today(ctx) + '_' + actor.id + '_' + ctx.now;
       // Full photo: private Drive folder. Thumbnail: a small cell in the Thumbs tab (no second Drive file).
       return { lat: a.lat, lng: a.lng, accuracy: a.accuracy, dress: a.dress, thumb: a.thumb, photoId: ctx.env.savePhoto(stamp + '.jpg', a.photo), thumbId: 't_' + ctx.env.randomId() };
+    },
+    // Owner 17 Dec 2026: "Reached a stop" on delivery carries a photo (optional for the plain location points).
+    deliveryTrack: function (ctx, actor, a) {
+      var out = { points: a.points, stop: a.stop };
+      if (a.stop && a.photo) {
+        if (typeof a.photo !== 'string' || a.photo.length > 900000 || !JPEG.test(a.photo)) throw err('BLOCKED', 'The photo could not be read. Please take it again.');
+        out.photoId = ctx.env.savePhoto(Core._.today(ctx) + '_' + actor.id + '_' + ctx.now + '_stop.jpg', a.photo);
+      }
+      return out;
     },
     // Owner, 25 Nov 2026: the check-out needs a photo too (proof of where and when the day was ended).
     checkOut: function (ctx, actor, a) {
@@ -5011,6 +5374,7 @@ function gjJob_(name) {
   finally { ctx.db.flush(); } // whatever the job managed to do is saved, also when it stopped half-way
 }
 function jobEmails() {
+  try { gjJob_('deliveryWatch'); } catch (e) { console.warn('GJ Leave delivery watch: ' + (e && e.message)); } // owner 17 Dec 2026: no location while on delivery
   var r = gjJob_('emails');
   try { GJPush.flush(gjCtx_()); } catch (e) { console.warn('GJ Leave push: ' + (e && e.message)); } // phone notifications the app did not send yet (also those of the timed jobs)
   return r;

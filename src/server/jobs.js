@@ -11,6 +11,7 @@
   var Core = req ? req('./core.js') : root.GJCore;
   var Att = req ? req('./attendance.js') : root.GJAttendance;
   var Views = req ? req('./views.js') : root.GJViews;
+  var Delivery = req ? req('./delivery.js') : root.GJDelivery;
   var H = Core._;
 
   var DEFAULT_REMINDER_HOURS = 2; // owner, 20 Nov 2026
@@ -23,6 +24,7 @@
     if (!had) H.notify(ctx, to, kind, title, body, ref);
     return !had;
   }
+  function sameDay(a, b) { return new Date(a + H.IST_OFFSET_MS).toISOString().slice(0, 10) === new Date(b + H.IST_OFFSET_MS).toISOString().slice(0, 10); }
   function timeOf(ms) { var d = new Date(ms + H.IST_OFFSET_MS); return ('0' + d.getUTCHours()).slice(-2) + ':' + ('0' + d.getUTCMinutes()).slice(-2); }
 
   /** One digest email per person for everything not yet emailed. In-app alerts work even with no email. */
@@ -99,6 +101,7 @@
       if (!asker || asker.active === false) return; // the person has left: nothing to remind about
       var last = r.remindedAt || r.submittedAt;
       if (ctx.now - last < gap) return;
+      if (r.remindedAt && sameDay(r.remindedAt, ctx.now)) return; // owner 17 Dec 2026: one reminder a day per request, not every 2 hours
       var who = [];
       if (r.route === 'aakash') who = who.concat(H.deciders(ctx)); // Varun too while Aakash is on leave
       if (r.route === 'special' && r.approvals.aakash !== 'yes') who = who.concat(H.byRole(ctx, 'manager'));
@@ -112,6 +115,7 @@
       if (q.status !== 'Pending' || gonePeople[q.personId] || H.lockedMonths(ctx)[Cal.monthKey(q.date)]) return;
       var last = q.remindedAt || q.submittedAt;
       if (ctx.now - last < gap) return;
+      if (q.remindedAt && sameDay(q.remindedAt, ctx.now)) return;
       H.deciders(ctx).forEach(function (m) { H.notify(ctx, m.id, 'reminder', 'Reminder: late / early request waiting', names[q.personId] + ': ' + q.date + ' ' + q.time, q.id); });
       ctx.db.update('ShortRequests', q.id, { remindedAt: ctx.now });
       n += 1;
@@ -176,8 +180,22 @@
     var noOut = b.people.filter(function (p) { return p.checkInAt && !p.checkOutAt; }).map(function (p) { return p.name; });
     var lines = ['On leave: ' + (leave.join(', ') || 'none'), 'Late: ' + (late.join(', ') || 'none'), 'Absent with no request: ' + (absent.join(', ') || 'none'),
       'No check-out yet: ' + (noOut.join(', ') || 'none')];
+    // Owner 17 Dec 2026: what used to be one alert each now comes here, once a day.
+    var names = {}; ctx.db.rows('People').forEach(function (p) { names[p.id] = p.name; });
+    var dayStart = Core.toMs(date, '00:00');
+    var vio = ctx.db.rows('Violations').filter(function (v) { return v.createdAt >= dayStart && v.disputeState !== 'removed'; })
+      .map(function (v) { return names[v.personId] + ' (' + H.ruleLabel(v.rule) + ', ' + v.date.slice(8) + '-' + v.date.slice(5, 7) + ')'; });
+    var back = ctx.db.rows('Notifications').filter(function (n) { return n.kind === 'withdrawn' && n.createdAt >= dayStart && names[n.to]; })
+      .map(function (n) { return names[n.to] + ' (' + String(n.body || '').split(' (')[0] + ')'; });
+    var away = ctx.db.rows('Punches').filter(function (p) { return p.date === date && /outside-shop-area|no-location/.test(String(p.flag || '')); })
+      .map(function (p) { return names[p.personId] + ' ' + (p.kind === 'in' ? 'check-in' : 'check-out') + ' ' + (p.distance !== '' ? p.distance + ' m away' : 'location off'); });
+    lines.push('Violations recorded today: ' + (vio.join(', ') || 'none'));
+    if (back.length) lines.push('Violations withdrawn today: ' + back.join(', '));
+    lines.push('Away from the shop / location off: ' + (away.join(', ') || 'none'));
+    var del = Delivery.summaryLines(ctx, date);
+    if (del.length) lines.push('On delivery: ' + del.join('; '));
     if (hurt.length) lines.push('DAMAGED ROWS in the Sheet (edited by hand, ignored by the app until repaired): ' + hurt.join(', '));
-    H.byRole(ctx, 'owner').forEach(function (o) { once(ctx, o.id, 'daily-summary', date, 'Daily summary ' + date, lines.join('\n  ')); });
+    H.byRole(ctx, 'owner').concat(H.byRole(ctx, 'manager')).forEach(function (o) { once(ctx, o.id, 'daily-summary', date, 'Daily summary ' + date, lines.join('\n  ')); });
     // A missing check-out is flagged for Aakash the next morning.
     if (noOut.length) H.byRole(ctx, 'manager').forEach(function (m) { once(ctx, m.id, 'missing-checkout', date, 'Missing check-out', noOut.join(', ') + ' on ' + date + '. Please fix.'); });
     return { absent: absent, summary: lines };
@@ -185,6 +203,7 @@
 
   function run(ctx, job, mailer) {
     if (job === 'emails') return sendEmails(ctx, mailer);
+    if (job === 'deliveryWatch') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return Delivery.watch(ctx); });
     if (job === 'hourly') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return { reminders: reminders(ctx), warnings: warnings(ctx) }; });
     if (job === 'evening') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return eveningBefore(ctx); });
     if (job === 'endOfDay') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return endOfDay(ctx); });

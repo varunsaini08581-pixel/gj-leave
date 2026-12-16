@@ -219,6 +219,7 @@ function gjJob_(name) {
   finally { ctx.db.flush(); } // whatever the job managed to do is saved, also when it stopped half-way
 }
 function jobEmails() {
+  try { gjJob_('deliveryWatch'); } catch (e) { console.warn('GJ Leave delivery watch: ' + (e && e.message)); } // owner 17 Dec 2026: no location while on delivery
   var r = gjJob_('emails');
   try { GJPush.flush(gjCtx_()); } catch (e) { console.warn('GJ Leave push: ' + (e && e.message)); } // phone notifications the app did not send yet (also those of the timed jobs)
   return r;

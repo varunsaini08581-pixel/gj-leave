@@ -24,8 +24,8 @@
   var MAX_SUBS = 3;                                    // phones / browsers per person
   // Info-only alerts that the bosses see in the app but are not pushed for (the same idea as the owner's e-mail rule of 30 Nov 2026).
   var NOT_PUSHED = {
-    manager: { violation: 1, withdrawn: 1, incident: 1 },
-    owner: { violation: 1, absent: 1, withdrawn: 1, incident: 1 }
+    manager: { violation: 1, withdrawn: 1, incident: 1, 'delivery-gap': 1 },
+    owner: { violation: 1, absent: 1, withdrawn: 1, incident: 1, 'delivery-gap': 1 }
   };
   // Push services of Chrome / Android, Firefox, Edge / Windows and Safari / iPhone. Nothing else is ever called.
   var HOSTS = /^https:\/\/(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|[a-z0-9.-]+\.notify\.windows\.com|web\.push\.apple\.com|[a-z0-9.-]+\.push\.apple\.com)\//;

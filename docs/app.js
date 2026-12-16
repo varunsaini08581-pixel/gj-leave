@@ -516,7 +516,10 @@
     if (!t.checkIn) {
       c.appendChild(h('div', { class: 'label' }, [I('clock', 15), 'Attendance']));
       c.appendChild(h('div', { class: 'state' }, 'Not checked in yet'));
-      c.appendChild(h('div', { class: 'meta' }, 'Check in with a selfie inside the shop: your face clearly visible, the shop behind you.'));
+      // Owner 17 Dec 2026: a delivery day (check in from anywhere, location required).
+      var onDelivery = !!(window.GJDeliveryUI && window.GJDeliveryUI.before(t, c));
+      c.appendChild(h('div', { class: 'meta' }, onDelivery ? 'Check in with a selfie where you are. Allow the location when the phone asks.' : 'Check in with a selfie inside the shop: your face clearly visible, the shop behind you.'));
+      var locBox = h('div', {}); c.appendChild(locBox);
       // A kept photo belongs to one person and one day: never offered to anybody else, or on another day.
       if (state.shot && !(state.shotFor && state.shotFor.id === state.me.id && state.shotFor.date === t.date)) { state.shot = null; state.shotFor = null; }
       if (state.shot) c.appendChild(h('div', { class: 'warn' }, ['Your photo is saved on this phone but was not sent. ', button('Send again', 'primary', function () {
@@ -527,17 +530,18 @@
         var sendShot = function (shot) {
           return run(api('checkIn', shot), 'Checked in.').then(function (res) {
             state.shot = null;
-            if (res.flag) toast('Checked in. Flag: ' + res.flag.replace(/-/g, ' '), true);
+            if (res.flag && res.flag !== 'delivery') toast('Checked in. Flag: ' + res.flag.replace(/-/g, ' '), true);
             punched('checkIn', res);
             VIEWS.home();
           }, function (e) {
             // The photo is kept: it can be sent again without taking it once more.
             if (e.code === 'NET' || e.code === 'SERVER' || e.code === 'ERROR') { state.shot = shot; state.shotFor = { id: state.me.id, date: t.date }; VIEWS.home(); }
+            var why = window.GJDeliveryUI && window.GJDeliveryUI.locationError(e); if (why) locBox.replaceChildren(why);
             throw e;
           });
         };
         state.camera = true;
-        return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: state.me.shopPoint,
+        return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: onDelivery ? null : state.me.shopPoint,
           demo: DEMO, dressCheck: false }) /* owner 30 Nov 2026: automatic dress check off */.then(function (shot) { state.camera = false; return sendShot(shot); }, function (e) { state.camera = false; toast(e.message, true); throw e; });
       });
       withIcon(inBtn, 'camera', 22);
@@ -547,7 +551,8 @@
     c.appendChild(h('div', { class: 'split' }, [
       h('div', {}, [h('div', { class: 'label' }, [I('login', 15), 'Checked in']), h('div', { class: 'time' }, timeOf(t.checkIn.at))]),
       t.checkOut ? h('div', {}, [h('div', { class: 'label' }, [I('logout', 15), 'Checked out']), h('div', { class: 'time' }, timeOf(t.checkOut.at))]) : null]));
-    if (t.checkOut) { c.appendChild(h('div', { class: 'meta' }, 'Your day is complete. See you tomorrow.')); return c; }
+    var deliveryDay = !!(t.delivery && t.delivery.on);
+    if (t.checkOut) { if (window.GJDeliveryUI) window.GJDeliveryUI.after(t, c); c.appendChild(h('div', { class: 'meta' }, 'Your day is complete. See you tomorrow.')); return c; }
     if (t.outing && t.outing.status !== 'Back') { c.appendChild(h('div', { class: 'meta' }, 'You are on a going-out request. Check out after it is closed.')); return c; }
     var nowMin = (function () { var d = ist(Date.now() + (state.offset || 0)); return d.getUTCHours() * 60 + d.getUTCMinutes(); })();
     var dutyEnd = dutyOf(t).end, endMin = +dutyEnd.slice(0, 2) * 60 + +dutyEnd.slice(3), earlyBy = endMin - nowMin;
@@ -555,7 +560,7 @@
     var sendOut = function (shot) {
       return run(api('checkOut', shot), 'Checked out.').then(function (res) {
         state.outShot = null;
-        if (res && res.flag) toast('Checked out. Flag: ' + res.flag.replace(/-/g, ' '), true);
+        if (res && res.flag && res.flag !== 'delivery') toast('Checked out. Flag: ' + res.flag.replace(/-/g, ' '), true);
         punched('checkOut', res);
         VIEWS.home();
       }, function (e) {
@@ -565,15 +570,16 @@
     };
     var doOut = function () {
       state.camera = true;
-      return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: state.me.shopPoint,
+      return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: deliveryDay ? null : state.me.shopPoint,
         demo: DEMO, dressCheck: false, label: 'Check-out' }).then(function (shot) { state.camera = false; return sendOut(shot); }, function (e) { state.camera = false; toast(e.message, true); throw e; });
     };
     if (state.outShot && !(state.outShotFor && state.outShotFor.id === state.me.id && state.outShotFor.date === t.date)) { state.outShot = null; state.outShotFor = null; }
     if (state.outShot) c.appendChild(h('div', { class: 'warn' }, ['Your check-out photo is saved on this phone but was not sent. ', button('Send again', 'primary', function () { return sendOut(state.outShot); })]));
-    c.appendChild(h('div', { class: 'meta' }, earlyBy > 0 ? 'Duty ends at ' + dutyEnd + '. Check out with a selfie inside the shop when you leave.' : 'Check out with a selfie inside the shop, like the check-in.'));
+    if (deliveryDay && window.GJDeliveryUI) window.GJDeliveryUI.after(t, c);
+    else c.appendChild(h('div', { class: 'meta' }, earlyBy > 0 ? 'Duty ends at ' + dutyEnd + '. Check out with a selfie inside the shop when you leave.' : 'Check out with a selfie inside the shop, like the check-in.'));
     // Before duty end this ends the day and the missing time is counted: ask once more.
     var outBtn = earlyBy > 0
-      ? confirmButton('Check out', 'outline xl', 'Duty ends at ' + dutyEnd + '. Tap again to check out ' + (earlyBy >= 60 ? Math.floor(earlyBy / 60) + ' h ' + (earlyBy % 60) + ' min' : earlyBy + ' min') + ' early', doOut)
+      ? confirmButton('Check out', 'outline xl', deliveryDay ? 'Tap again to end your delivery day (time short of your duty hours is cut)' : 'Duty ends at ' + dutyEnd + '. Tap again to check out ' + (earlyBy >= 60 ? Math.floor(earlyBy / 60) + ' h ' + (earlyBy % 60) + ' min' : earlyBy + ' min') + ' early', doOut)
       : button('Check out', 'light xl', doOut);
     c.appendChild(outBtn);
     if (earlyBy > 0) c.appendChild(h('div', { class: 'note' }, 'Check out only when you leave for the day. A wrong check-out can be taken back only by Aakash.'));

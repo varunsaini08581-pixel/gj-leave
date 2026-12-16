@@ -356,3 +356,10 @@ html.gj-modal-open, html.gj-modal-open body { overflow: hidden; }
 .prog-mini .xp-row { font-size: 12px; gap: 8px; white-space: nowrap; }
 .prog-mini .xp-row span { overflow: hidden; text-overflow: ellipsis; }
 .prog-mini .xp-row span:first-child { flex: 0 0 auto; }
+
+/* Delivery day (17 Dec 2026) */
+.dlv-box { background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.28); border-radius: 12px; padding: 10px 12px; margin: 8px 0; color: #fff; }
+.dlv-box .dlv-t { font-weight: 800; display: flex; align-items: center; gap: 6px; color: #9ff0b8; }
+.dlv-box .dlv-s { font-size: 14px; opacity: .9; margin-top: 2px; }
+.dlv-box.off { background: #fdecea; border-color: #f5c2c0; color: #7f1d1d; }
+.dlv-box.off .dlv-t { color: #c62828; }

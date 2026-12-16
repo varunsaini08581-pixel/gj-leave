@@ -11,10 +11,12 @@
   var Leave = req ? req('../rules/leave.js') : root.GJLeave;
   var Minutes = req ? req('../rules/minutes.js') : root.GJMinutes;
   var Core = req ? req('./core.js') : root.GJCore;
+  var Delivery = req ? req('./delivery.js') : root.GJDelivery;
   var H = Core._;
 
   var HALF_DAY_MINUTES = 270;       // owner: a half day is any 4 h 30 min
   var SHOP_RADIUS_M = 50;
+  var ACCURACY_CREDIT_M = 30; // owner 17 Dec 2026: a reading within 50 m is fine; the phone's own error is allowed up to 30 m more
 
   function hhmmToMin(t) { var a = t.split(':'); return +a[0] * 60 + +a[1]; }
   function minToHhmm(m) { return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2); }
@@ -296,7 +298,10 @@
       var person = H.find(ctx, 'People', actor.id), date = H.today(ctx);
       if (punchesToday(ctx, actor.id, date, 'in').length) H.fail('BLOCKED', 'You have already checked in today.');
       var day = expectedDay(ctx, person, date);
-      var where = placeOf(ctx, a), flag = where.flag, distance = where.distance;
+      // Owner 17 Dec 2026: on a delivery day the check-in is allowed anywhere and at any time, but never without the location.
+      var onDelivery = Delivery.isOn(ctx, actor.id, date);
+      if (onDelivery && !Delivery.hasLocation(a)) H.fail('LOCATION', 'Location is off or not allowed. On a delivery day you cannot check in without location. With no check-in, the day counts as leave without notice (absent).');
+      var where = onDelivery ? { flag: ['delivery'], distance: '' } : placeOf(ctx, a), flag = where.flag, distance = where.distance;
       if (day.fullLeave || Cal.isRosterOff(person, date) || H.closedSet(ctx)[date]) flag.push('off-day');
       var punch = { id: ctx.env.randomId(), personId: actor.id, date: date, kind: 'in', at: ctx.now, photoId: a.photoId || '',
         lat: a.lat === undefined ? '' : a.lat, lng: a.lng === undefined ? '' : a.lng, accuracy: a.accuracy === undefined ? '' : a.accuracy,
@@ -313,7 +318,7 @@
 
       recountDay(ctx, actor.id, date);
       var counted = ctx.db.rows('DayMinutes').filter(function (m) { return m.personId === actor.id && m.date === date && m.kind === 'late' && m.minutes > 0; })[0] || null;
-      var late = counted ? counted.minutes : !dayCounts(ctx, actor.id, date) ? 0 : Math.min(uncovered(day.start, nowMin(ctx), day.win), uncovered(day.start, day.end, day.win));
+      var late = counted ? counted.minutes : (onDelivery || !dayCounts(ctx, actor.id, date)) ? 0 : Math.min(uncovered(day.start, nowMin(ctx), day.win), uncovered(day.start, day.end, day.win));
       H.audit(ctx, actor.id, 'punch.in', punch.id, { late: late, flag: punch.flag });
       return { id: punch.id, at: ctx.now, lateMinutes: Math.max(0, late), informed: counted ? counted.informed : null, flag: punch.flag, distance: distance };
     });
@@ -331,7 +336,10 @@
       var pt = null; try { pt = JSON.parse(shop); } catch (e) { pt = null; } // a cell damaged by hand must not stop every check-in
       if (pt && typeof pt.lat === 'number' && typeof pt.lng === 'number') {
         distance = distanceM(pt.lat, pt.lng, a.lat, a.lng);
-        if (distance > SHOP_RADIUS_M) flag.push('outside-shop-area');
+        // Owner 17 Dec 2026: alerts came for people standing in the shop. A phone reading of "60 m, give or take
+        // 40 m" may well be inside: the error the phone itself reports is allowed, up to 30 m on top of the 50 m.
+        var credit = a.accuracy === '' ? 0 : Math.min(a.accuracy, ACCURACY_CREDIT_M);
+        if (distance > SHOP_RADIUS_M + credit) flag.push('outside-shop-area');
       } else flag.push('shop-location-not-set');
     } else if (shop) flag.push('no-location');
     return { flag: flag, distance: distance };
@@ -346,17 +354,12 @@
       if (open) H.fail('BLOCKED', 'You are marked as out. Tap I’m back first.');
       var day = expectedDay(ctx, person, date);
       a = a || {};
-      var where = placeOf(ctx, a);
+      var where = Delivery.isOn(ctx, actor.id, date) ? { flag: ['delivery'], distance: '' } : placeOf(ctx, a);
       var punch = { id: ctx.env.randomId(), personId: actor.id, date: date, kind: 'out', at: ctx.now, photoId: a.photoId || '', lat: a.lat === undefined ? '' : a.lat,
         lng: a.lng === undefined ? '' : a.lng, accuracy: a.accuracy === undefined ? '' : a.accuracy, distance: where.distance, deviceId: actor.deviceId || '', flag: where.flag.join(','), note: '' };
       ctx.db.insert('Punches', punch);
-      // A check-out away from the shop (or with the location switched off) is told to Aakash and Varun at once, with the photo to look at.
-      // Not for a check-out entered by Varun / Aakash (forgotten check-out, sent home early): no phone, no location.
-      if (!a.byHand && (where.flag.indexOf('outside-shop-area') !== -1 || where.flag.indexOf('no-location') !== -1))
-        ctx.db.rows('People').filter(function (m) { return m.active !== false && (m.role === 'manager' || m.role === 'owner'); }).forEach(function (m) {
-          H.notify(ctx, m.id, 'checkout', 'Check-out away from the shop: ' + person.name,
-            (where.distance !== '' ? 'About ' + where.distance + ' m from the shop.' : 'The phone gave no location.') + ' Look at the check-out photo in "Today at GJ".', punch.id);
-        });
+      // Owner 17 Dec 2026 (fewer alerts): a check-out away from the shop or with the location off is no longer an alert of its own.
+      // It is shown in "Today at GJ" (with the photo) and listed in the one daily summary.
       var now = nowMin(ctx), early = uncovered(now, day.end, day.win);
       recountDay(ctx, actor.id, date);
       H.audit(ctx, actor.id, 'punch.out', punch.id, { early: Math.max(0, early) });
@@ -680,6 +683,16 @@
     if (!pin) return out;
     var day = expectedDay(ctx, person, date), counts = dayCounts(ctx, id, date);
     var minOf = function (p) { var d = new Date(p.at + H.IST_OFFSET_MS); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+    // Owner 17 Dec 2026: a delivery day has no late and no early. The time worked (check-in to check-out) short of the
+    // day's duty time is cut, minute for minute; more time is not overtime. Nothing is counted before the check-out.
+    if (counts && Delivery.isOn(ctx, id, date)) {
+      if (pout && String(pout.flag || '').indexOf('sent-home-early') === -1) {
+        var due = uncovered(day.start, day.end, day.win), worked = Math.max(0, Math.round((pout.at - pin.at) / 60000));
+        var short = Math.max(0, due - worked);
+        out.push({ kind: 'delivery', minutes: short, informed: true, statedMinutes: '', source: pout.id, shortId: '' });
+      }
+      return out;
+    }
     if (counts) {
       var cin = minOf(pin), late = Math.min(uncovered(day.start, cin, day.win), uncovered(day.start, day.end, day.win));
       if (late > Minutes.DEFAULTS.lateGraceMinutes) {
@@ -790,6 +803,11 @@
     var used = 0, beyondInformed = 0;
     run.lines.forEach(function (l, i) { if (s.events[i].informed) beyondInformed += l.beyondBank; used += l.fromBank; });
     run.beyondInformed = beyondInformed;
+    // Delivery days: the short time is cut minute for minute (no bank, no violation).
+    var del = ctx.db.rows('DayMinutes').filter(function (m) { return m.personId === personId && Cal.monthKey(m.date) === monthKey && m.minutes > 0 && m.kind === 'delivery' && !shut[m.date]; });
+    run.deliveryMinutes = del.reduce(function (t, m) { return t + m.minutes; }, 0);
+    run.deliveryDays = del.map(function (m) { return { date: m.date, minutes: m.minutes }; });
+    run.deliveryDeducted = Math.round(run.deliveryMinutes * run.ratePerMinute);
     return { run: run, events: s.events, converted: s.converted, pay: pay || null, dutyHours: dutyHours };
   }
 
@@ -883,6 +901,7 @@
       lines.push(parts.join(' + ') + (parts.length > 1 ? ' = ' + quota.daysCut + ' day(s)' : '') + ' × Rs ' + Math.round(quota.dayRate) + ' = Rs ' + quota.wouldBeDeducted);
     }
     if (salary && mm.run.beyondBankMinutes > 0) lines.push(mm.run.beyondBankMinutes + ' min beyond bank × Rs ' + mm.run.ratePerMinute.toFixed(2) + ' = Rs ' + mm.run.wouldBeDeducted);
+    if (salary && mm.run.deliveryMinutes > 0) lines.push(mm.run.deliveryMinutes + ' min short on delivery days × Rs ' + mm.run.ratePerMinute.toFixed(2) + ' = Rs ' + mm.run.deliveryDeducted);
     return {
       month: monthKey, personId: personId, name: person.name, onPayroll: !person.noQuota,
       leaves: { total: quota.total, free: Leave.CFG.freeLeaves, left: quota.left, rosterSundays: quota.rosterSundays, taken: quota.leavesTaken,
@@ -902,7 +921,8 @@
       }),
       violations: violations.map(function (v) { return { id: v.id, date: v.date, rule: v.rule, source: v.source, note: v.source === 'manual' ? v.note : '', disputeState: v.disputeState, createdAt: v.createdAt }; }),
       ladder: ladder,
-      wouldBeDeducted: salary ? { lines: lines, total: quota.wouldBeDeducted + mm.run.wouldBeDeducted,
+      delivery: { minutes: mm.run.deliveryMinutes, days: mm.run.deliveryDays },
+      wouldBeDeducted: salary ? { lines: lines, total: quota.wouldBeDeducted + mm.run.wouldBeDeducted + mm.run.deliveryDeducted,
         label: 'Estimate as per company rules. Final salary is decided by management.' } : null
     };
   }
