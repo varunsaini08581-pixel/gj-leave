@@ -139,7 +139,7 @@
     keepToken(state.session.personId, state.session.deviceToken);
     // roleHint: only decides which screens are asked for at the same time as "me" at the next sign-in (never shown, never trusted).
     var hint = state.me && state.me.role ? state.me.role : state.session.roleHint;
-    return done.then(function () { saveSession({ personId: state.session.personId, roleHint: hint }); state.me = null; forgetAll(); if (window.GJPushUI) window.GJPushUI.signedOut(); },
+    return done.then(function () { saveSession({ personId: state.session.personId, roleHint: hint }); state.me = null; forgetAll(); if (window.GJPushUI) window.GJPushUI.signedOut(); if (window.GJDeliveryUI) window.GJDeliveryUI.stop(); },
       function (e) { if (e && e.code === 'AUTH') { saveSession({ personId: state.session.personId, roleHint: hint }); state.me = null; return; } toast('Not signed out: no connection. Try again when the phone is online.'); throw e; });
   }
   function saveSession(s) { state.session = s; try { localStorage.setItem(DEMO ? 'gjleave.demo' : 'gjleave.session', JSON.stringify(s)); } catch (e) { /* stays in memory */ } }
@@ -163,7 +163,7 @@
   // ---------- API ----------
   // Answers of these calls only fill a screen. If the person has moved to another screen meanwhile, the answer is dropped.
   var READS = { today: 1, notifications: 1, approvals: 1, myMonth: 1, myLeaves: 1, myRestrictions: 1, board: 1, todayAtGJ: 1, calendar: 1, monthReport: 1, getSettings: 1,
-    restrictions: 1, incidentItems: 1, disputes: 1, devices: 1, pending: 1, staffLeaves: 1, violations: 1 };
+    restrictions: 1, incidentItems: 1, disputes: 1, devices: 1, pending: 1, staffLeaves: 1, violations: 1, deliveryTimeline: 1, deliveryStaff: 1 };
   var NEVER = { then: function () { return NEVER; }, catch: function () { return NEVER; } };
   // ---------- speed: the last answers are kept on this phone (for the person signed in only) ----------
   // A screen is drawn at once from them, then from the server's fresh answer (about 1.5 s later). Nothing is ever
@@ -254,7 +254,7 @@
     PRE[keyOf(action, args)] = { p: p, at: Date.now(), who: state.session.personId, token: state.session.deviceToken };
   }
   // Calls that change nothing another screen shows (and cause no alert).
-  var QUIET = { photo: 1, previewLeave: 1, effect: 1, names: 1, login: 1, signOut: 1, pushKey: 1, pushSubscribe: 1, pushUnsubscribe: 1, pushStatus: 1, pushFlush: 1 };
+  var QUIET = { photo: 1, previewLeave: 1, effect: 1, names: 1, login: 1, signOut: 1, pushKey: 1, pushSubscribe: 1, pushUnsubscribe: 1, pushStatus: 1, pushFlush: 1, deliveryTrack: 1 };
   function api(action, args) {
     var body = bodyOf(action, args);
     var gen = state.gen, read = READS[action] === 1;
@@ -276,7 +276,7 @@
       if (res.ok) return res.data;
       // The server has closed this sign-in (phone replaced or taken back, PIN reset, person left): the copies kept on this phone go
       // too, as at "Sign out". Before 17 Dec 2026 they stayed up to 24 h and were shown again at every opening.
-      if (res.code === 'AUTH') { if (state.session.deviceToken === body.deviceToken) forgetAll(); state.me = null; viewLogin(); }
+      if (res.code === 'AUTH') { if (state.session.deviceToken === body.deviceToken) forgetAll(); state.me = null; if (window.GJDeliveryUI) window.GJDeliveryUI.stop(); viewLogin(); }
       if (res.code === 'UPDATE') {
         // One reload fetches the new files. If the same old files come back, stop and say so: never a reload loop.
         if (once('gjleave.reloaded')) location.replace(location.origin + location.pathname + '?u=' + Date.now());
@@ -379,7 +379,7 @@
         saveSession({ personId: sel.value, deviceToken: token, roleHint: state.session.personId === sel.value ? state.session.roleHint : undefined });
         if (r.ok) return start();
         msg.replaceChildren(h('div', { class: 'warn' }, 'This phone is waiting for the owner’s approval. After he approves it, sign in again.'),
-          DEMO ? button('Demo only: approve this phone', 'small', function () { window.GJMock.approveDevices(); toast('Approved (demo). Sign in again.'); }) : null);
+          !DEMO ? '' : button('Demo only: approve this phone', 'small', function () { window.GJMock.approveDevices(); toast('Approved (demo). Sign in again.'); }));
       });
     });
     pin.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') btn.click(); });
@@ -418,6 +418,7 @@
       var tracked = state.me.role === 'staff';
       if (!tracked && window.GJBoard) cards.push(window.GJBoard());
       if (tracked) {
+        if (!wasAuto) warmLocation(t);
         cards.push(heroCard(t));
         var tiles = hintTiles(t.hints || []);
         if (tiles) cards.push(tiles);
@@ -512,12 +513,56 @@
       h('div', { class: 'dlv-s' }, denied ? 'Allow it: phone Settings › Apps › Chrome (or this app) › Permissions › Location › Allow. Then tap ' + what + ' again.'
         : 'Turn on Location (GPS) in the phone\'s quick settings, wait a few seconds, then tap ' + what + ' again.')]);
   }
-  function needLocation(box, what) {
+  // One reading of the phone's location, shared: { p: promise, done, pos: { lat, lng, accuracy, at } }.
+  var fix = null;
+  function askLocation() {
+    var f = { done: false, pos: null };
+    f.p = new Promise(function (ok, no) {
+      navigator.geolocation.getCurrentPosition(function (p) {
+        f.done = true;
+        if (p && p.coords) f.pos = { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy), at: Math.min(Date.now(), p.timestamp || Date.now()) };
+        ok(f.pos);
+      }, function (err) { f.done = true; no(err); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 });
+    });
+    f.p.then(null, function () { /* whoever waits for it hears it */ });
+    return f;
+  }
+  // Speed (18 Dec 2026): the phone needs a few seconds to find its place, and the camera opens only after that. When the next step on
+  // Today is a check-in or check-out, the phone starts looking as soon as Today is opened. Only if the person has already
+  // allowed the location (never a question by itself), once per opening of Today; nothing is sent, and a reading older than
+  // 30 seconds is not used (the same limit as before).
+  function warmLocation(t) {
+    if (DEMO || document.hidden || t.date !== todayStr() || t.checkOut || !navigator.geolocation || !navigator.permissions || !navigator.permissions.query) return;
+    var d = ist(nowMs()), now = d.getUTCHours() * 60 + d.getUTCMinutes(), min = function (x) { return +x.slice(0, 2) * 60 + +x.slice(3); }, duty = dutyOf(t);
+    if (t.checkIn ? now < min(duty.end) - 10 : (now < min(duty.start) - 60 || now > min(duty.end))) return; // not the time for it
+    if (fix && (!fix.done || (fix.pos && Date.now() - fix.pos.at < 20000))) return;
+    try { navigator.permissions.query({ name: 'geolocation' }).then(function (s) { if (s.state === 'granted' && state.me && !(fix && !fix.done)) fix = askLocation(); }, function () { /* only a speed-up */ }); } catch (e) { /* only a speed-up */ }
+  }
+  // Why the last try stopped: the red box stays through the automatic refresh of Today, until the next try.
+  function locationNote(what, t) {
+    var o = state.locOff;
+    return h('div', {}, o && o.what === what && o.id === state.me.id && o.date === t.date ? locationOff(what, o.denied) : null);
+  }
+  function needLocation(box, what, t) {
     if (DEMO) return Promise.resolve();
+    var gen = state.gen;
+    state.locOff = null;
     return new Promise(function (ok, no) {
-      var fail = function (denied) { box.replaceChildren(locationOff(what, denied)); var e = new Error('Location is off. ' + what + ' is not allowed without location.'); e.code = 'LOCATION'; no(e); };
+      var fail = function (denied) {
+        state.camera = false; state.locOff = { what: what, denied: denied, id: state.me && state.me.id, date: t.date };
+        box.replaceChildren(locationOff(what, denied)); var e = new Error('Location is off. ' + what + ' is not allowed without location.'); e.code = 'LOCATION'; no(e);
+      };
       if (!navigator.geolocation) return fail(false);
-      navigator.geolocation.getCurrentPosition(function () { box.replaceChildren(); ok(); }, function (err) { fail(!!err && err.code === 1); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 });
+      // No automatic refresh of Today meanwhile: it would replace this card, and a second tap would open a second camera.
+      state.camera = true;
+      var found = function (pos) {
+        if (gen !== state.gen) { state.camera = false; return; } // the person has gone to another screen: no camera over it
+        box.replaceChildren(); ok(pos);
+      };
+      var ready = fix && (!fix.done || (fix.pos && Date.now() - fix.pos.at < 30000)) ? fix : null;
+      if (!(ready && ready.done)) box.replaceChildren(h('div', { class: 'dlv-box' }, 'Finding your location… please wait.'));
+      var fresh = function () { fix = askLocation(); fix.p.then(found, function (err) { if (gen === state.gen) fail(!!err && err.code === 1); else state.camera = false; }); };
+      if (ready) ready.p.then(found, fresh); else fresh();
     });
   }
   // The big attendance card: what the person must do now (check in / check out), with the same rules as before.
@@ -535,7 +580,7 @@
       // Owner 17 Dec 2026: a delivery day (check in from anywhere, location required).
       var onDelivery = !!(window.GJDeliveryUI && window.GJDeliveryUI.before(t, c));
       c.appendChild(h('div', { class: 'meta' }, onDelivery ? 'Check in with a selfie where you are. Allow the location when the phone asks.' : 'Check in with a selfie inside the shop: your face clearly visible, the shop behind you.'));
-      var locBox = h('div', {}); c.appendChild(locBox);
+      var locBox = locationNote('Check-in', t); c.appendChild(locBox);
       // A kept photo belongs to one person and one day: never offered to anybody else, or on another day.
       if (state.shot && !(state.shotFor && state.shotFor.id === state.me.id && state.shotFor.date === t.date)) { state.shot = null; state.shotFor = null; }
       if (state.shot) c.appendChild(h('div', { class: 'warn' }, ['Your photo is saved on this phone but was not sent. ', button('Send again', 'primary', function () {
@@ -557,8 +602,8 @@
             throw e;
           });
         };
-        return needLocation(locBox, 'Check-in').then(function () { state.camera = true;
-        return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: onDelivery ? null : state.me.shopPoint,
+        return needLocation(locBox, 'Check-in', t).then(function (pos) { state.camera = true;
+        return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: onDelivery ? null : state.me.shopPoint, position: pos,
           demo: DEMO, dressCheck: false }) /* owner 30 Nov 2026: automatic dress check off */.then(function (shot) { state.camera = false; return sendShot(shot); }, function (e) { state.camera = false; toast(e.message, true); throw e; });
         }, function (e) { toast(e.message, true); throw e; });
       });
@@ -575,7 +620,7 @@
     var nowMin = (function () { var d = ist(Date.now() + (state.offset || 0)); return d.getUTCHours() * 60 + d.getUTCMinutes(); })();
     var dutyEnd = dutyOf(t).end, endMin = +dutyEnd.slice(0, 2) * 60 + +dutyEnd.slice(3), earlyBy = endMin - nowMin;
     // Owner, 25 Nov 2026: the check-out needs a photo too, taken in the shop like the check-in photo.
-    var outLoc = h('div', {});
+    var outLoc = locationNote('Check-out', t);
     var sendOut = function (shot) {
       if (DEMO && shot && typeof shot.lat !== 'number') { shot.lat = 29.15; shot.lng = 75.72; shot.accuracy = 20; } // demo on a laptop: no GPS
       return run(api('checkOut', shot), 'Checked out.').then(function (res) {
@@ -590,8 +635,8 @@
       });
     };
     var doOut = function () {
-      return needLocation(outLoc, 'Check-out').then(function () { state.camera = true;
-      return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: deliveryDay ? null : state.me.shopPoint,
+      return needLocation(outLoc, 'Check-out', t).then(function (pos) { state.camera = true;
+      return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: deliveryDay ? null : state.me.shopPoint, position: pos,
         demo: DEMO, dressCheck: false, label: 'Check-out' }).then(function (shot) { state.camera = false; return sendOut(shot); }, function (e) { state.camera = false; toast(e.message, true); throw e; });
       }, function (e) { toast(e.message, true); throw e; });
     };
@@ -1072,7 +1117,7 @@
   }
   window.GJAvatar = avatar;
   window.GJApp = { twoPass: twoPass, skeleton: skeleton, avatar: avatar, I: I, h: h, show: show, toast: toast, api: api, run: run, button: button, confirmButton: confirmButton, whenOf: whenOf, state: state, VIEWS: VIEWS, go: go, drawTabs: drawTabs,
-    niceDate: niceDate, niceDates: niceDates, timeOf: timeOf, todayStr: todayStr, addDays: addDays, statusChip: statusChip, MON: MON, RULE_TEXT: RULE_TEXT, position: position, shiftMonth: shiftMonth, whenIdle: whenIdle };
+    niceDate: niceDate, niceDates: niceDates, timeOf: timeOf, todayStr: todayStr, addDays: addDays, statusChip: statusChip, MON: MON, RULE_TEXT: RULE_TEXT, position: position, shiftMonth: shiftMonth, whenIdle: whenIdle, redraw: redraw };
   try { if (navigator.serviceWorker && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js'); } catch (e) { /* the app works without it */ }
   function boot() {
     if (state.session.deviceToken) start();

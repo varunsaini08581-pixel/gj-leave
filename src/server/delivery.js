@@ -192,7 +192,8 @@
     });
     // If nothing has come in for the last 15 minutes of the working time, that is a gap too (still open).
     var lastT = raw.length ? raw[raw.length - 1].t : (pin ? pin.at : 0);
-    if (pin && !pout && ctx.now - lastT >= GAP_MINUTES * 60000) out.push({ type: 'gap', from: lastT, to: ctx.now, open: true });
+    // (18 Dec 2026: a day with no check-out ends at midnight; before, its gap went on growing on the days after it.)
+    if (pin && !pout && end - lastT >= GAP_MINUTES * 60000) out.push({ type: 'gap', from: lastT, to: end, open: date === H.today(ctx) });
     var gaps = out.filter(function (s) { return s.type === 'gap'; });
     return {
       person: { id: person.id, name: person.name }, date: date, onDelivery: true, days: days,

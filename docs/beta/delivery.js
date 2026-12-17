@@ -78,7 +78,7 @@
       placeSel.appendChild(h('option', { value: 'Other' }, 'Other (village or a place not in the list)'));
     }
     stSel.addEventListener('change', function () { find.value = ''; fillPlaces(); otherBox.hidden = true; });
-    find.addEventListener('input', fillPlaces);
+    find.addEventListener('input', function () { fillPlaces(); otherBox.hidden = true; });
     placeSel.addEventListener('change', function () { otherBox.hidden = placeSel.value !== 'Other'; });
     places().then(function (d) {
       data = d; stSel.replaceChildren(h('option', { value: '' }, 'Choose the state'));
@@ -91,7 +91,7 @@
       if (!placeSel.value) { toast('Choose the district or town, or Other.', true); return; }
       if (placeSel.value === 'Other' && !other.value.trim()) { toast('Write the place under Other.', true); return; }
       return locate().then(function (pos) {
-        return run(api('deliveryStart', { state: stSel.value, place: placeSel.value, placeOther: placeSel.value === 'Other' ? other.value : (other.value || ''), 
+        return run(api('deliveryStart', { state: stSel.value, place: placeSel.value, placeOther: placeSel.value === 'Other' ? other.value : '', // (a text written before another place was chosen is not sent)
           lat: pos.lat, lng: pos.lng, accuracy: pos.accuracy, clientAt: pos.clientAt }), 'Delivery day started. Now check in.').then(function () { A.go('home'); });
       }, function (e) {
         errBox.replaceChildren(locationRules(true), h('p', { class: 'muted' }, e.message));
@@ -107,8 +107,10 @@
 
   // ---------- the tracker (while the app is open) ----------
   var T = { on: false, watch: null, timer: null, last: null, lastSentAt: 0, status: null, error: '', wake: null };
-  function queue() { try { return JSON.parse(localStorage.getItem(QKEY) || '[]'); } catch (e) { return []; } }
-  function setQueue(q) { try { localStorage.setItem(QKEY, JSON.stringify(q.slice(-300))); } catch (e) { /* full: points are lost, gaps will show */ } }
+  // The points belong to one person: on a phone where somebody else signs in they are never sent in that person's name.
+  function me() { return (state.session && state.session.personId) || ''; }
+  function queue() { try { var v = JSON.parse(localStorage.getItem(QKEY) || '[]'); return Array.isArray(v) ? v : v && v.who === me() && Array.isArray(v.q) ? v.q : []; } catch (e) { return []; } }
+  function setQueue(q) { try { localStorage.setItem(QKEY, JSON.stringify({ who: me(), q: q.slice(-300) })); } catch (e) { /* full: points are lost, gaps will show */ } }
   function paint() {
     if (!T.status) return;
     var q = queue();
@@ -122,10 +124,13 @@
     q.push({ lat: Math.round(pos.lat * 1e6) / 1e6, lng: Math.round(pos.lng * 1e6) / 1e6, accuracy: pos.accuracy, clientAt: pos.clientAt });
     setQueue(q); T.last = pos;
   }
-  var sending = false;
+  var sending = false, listening = false;
   function flush() {
     var q = queue();
     if (sending || !q.length || !state.session || !state.session.deviceToken) return Promise.resolve();
+    // Bug fix (18 Dec 2026): while Today is drawn from the kept copy no call goes out and api() never answers. "sending" then stayed
+    // on, and no point was sent any more until the app was opened again. The draw from the server's answer, right after, sends them.
+    if (state.cachePass && state.cachePass === state.gen) return Promise.resolve();
     sending = true;
     var part = q.slice(0, 60);
     return api('deliveryTrack', { points: part }).then(function (r) {
@@ -149,8 +154,9 @@
       navigator.geolocation.getCurrentPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 60000, timeout: 30000 });
       if (nowMs() - T.lastSentAt >= SEND_EVERY_MS) flush();
     }, 60000);
+    if (listening) return; listening = true; // once, also when the tracker is stopped and started again
     document.addEventListener('visibilitychange', function () { if (!document.hidden && T.on) { navigator.geolocation.getCurrentPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 30000, timeout: 30000 }); flush(); } });
-    window.addEventListener('online', flush);
+    window.addEventListener('online', function () { flush(); });
   }
   function stop() {
     T.on = false;
@@ -178,7 +184,7 @@
     after: function (t, c) {
       var d = t.delivery;
       if (!d || !d.on || !t.checkIn) return false;
-      if (t.checkOut) { stop(); return true; }
+      if (t.checkOut) { stop(); flush(); return true; } // the last points (before the check-out) go out too; the server takes them
       T.status = h('div', {}); paint(); start(); flush();
       c.appendChild(h('div', { style: 'margin:8px 0' }, [h('div', { class: 'meta' }, 'On delivery: ' + d.place + (d.state ? ', ' + d.state : '') + '. Check out from anywhere when your day ends.'), T.status,
         h('div', { style: 'margin-top:8px' }, button('My timeline', 'tiny', function () { window.GJOpen('deliverytl', JSON.stringify({ personId: state.me.id, date: A.todayStr() })); }))]));
@@ -222,19 +228,25 @@
       setTimeout(function () { map.invalidateSize(); }, 200);
     }).catch(function () { el.replaceChildren(h('p', { class: 'muted', style: 'padding:12px' }, 'The map could not load (no internet). The list below has every place with a Google Maps link.')); });
   }
+  var firstSeen = '';
   V.deliverytl = function (arg) {
     var q = {}; try { q = typeof arg === 'string' ? JSON.parse(arg) : (arg || {}); } catch (e) { q = {}; }
     var boss = state.me.role !== 'staff';
-    var reqP = boss ? api('deliveryStaff') : Promise.resolve(null);
-    reqP.then(function (st) {
+    // Speed (18 Dec 2026): the list of people and the day are asked at the same time (one server wait, not two). Opened without a name,
+    // the first person of the list seen last is asked for; if the list has changed meanwhile, the right one is asked then.
+    var day0 = q.date || A.todayStr(), guess = q.personId || (boss ? firstSeen : state.me.id);
+    var ask = function (pid) { return api('deliveryTimeline', { personId: pid, date: day0 }); };
+    var early = guess ? ask(guess) : null;
+    if (early) early.then(null, function () { /* said below, if this answer is used */ });
+    (boss ? api('deliveryStaff') : Promise.resolve(null)).then(function (st) {
       var list = st ? st.people.filter(function (p) { return p.on; }) : [];
-      var pid = q.personId || (boss ? (list[0] && list[0].id) || '' : state.me.id);
+      if (st) firstSeen = list[0] ? list[0].id : '';
+      var pid = q.personId || (boss ? firstSeen : state.me.id);
       if (!pid) return [st, null];
-      return api('deliveryTimeline', { personId: pid, date: q.date || A.todayStr() }).then(function (tl) { return [st, tl]; });
+      return (pid === guess && early ? early : ask(pid)).then(function (tl) { return [st, tl]; });
     }).then(function (r) {
       var people = r[0] ? r[0].people.filter(function (p) { return p.on; }) : [], tl = r[1] || { date: q.date || A.todayStr(), days: [] };
-      var who = h('select', {}, (boss ? people : [{ id: state.me.id, name: state.me.name }]).map(function (p) { return h('option', { value: p.id }, p.name); }));
-      if (tl.person) who.value = tl.person.id;
+      var who = h('select', {}, (boss ? people : [{ id: state.me.id, name: state.me.name }]).map(function (p) { return h('option', { value: p.id, selected: !!tl.person && tl.person.id === p.id }, p.name); }));
       var day = h('input', { type: 'date', value: tl.date, max: A.todayStr() });
       var openIt = function () { window.GJOpen('deliverytl', JSON.stringify({ personId: who.value, date: day.value })); };
       who.addEventListener('change', openIt); day.addEventListener('change', openIt);
@@ -272,7 +284,7 @@
       });
       show(top.concat([sum, h('div', { class: 'card' }, [h('h2', {}, 'The day, step by step'), h('ul', { class: 'list' }, items),
         h('p', { class: 'muted' }, 'Times and places are saved by the server and cannot be changed by anybody.')])]));
-      drawMap(mapEl, tl);
+      if (!(state.cachePass && state.cachePass === state.gen)) drawMap(mapEl, tl); // the map once, with the fresh answer
     }).catch(function () { /* the error is shown by the app */ });
   };
 
@@ -282,7 +294,7 @@
       show([back(), h('h1', {}, 'Who can go on delivery'), h('p', { class: 'sub' }, 'Only the people switched on here see "I am on delivery today" in the app.'),
         h('div', { class: 'card' }, h('ul', { class: 'list' }, d.people.map(function (p) {
           return h('li', {}, h('div', { class: 'item' }, [h('div', { class: 'grow' }, [h('div', { class: 't' }, p.name), h('div', { class: 's' }, p.group)]),
-            button(p.on ? 'On — switch off' : 'Off — switch on', p.on ? 'good' : 'outline', function () { return run(api('deliverySet', { personId: p.id, on: !p.on }), p.on ? 'Switched off.' : 'Switched on.').then(function () { window.GJOpen('deliverystaff'); }); })]));
+            button(p.on ? 'On — switch off' : 'Off — switch on', p.on ? 'good' : 'outline', function () { return run(api('deliverySet', { personId: p.id, on: !p.on }), p.on ? 'Switched off.' : 'Switched on.').then(A.redraw(function () { state.loading = true; V.deliverystaff(); })); })]));
         })))]);
     }).catch(function () { /* shown by the app */ });
   };

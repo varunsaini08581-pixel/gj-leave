@@ -2,7 +2,7 @@
  * Check-in / check-out photo: taken INSIDE the app, no gallery upload. Owner 5 Dec 2026: a SELFIE with the
  * front camera, any way up (before: back camera, landscape, taken by another person or a tripod). A stamp is drawn on the photo like a "GPS camera" app.
  * GJCamera.capture(opts) -> Promise<{ photo, thumb, dress, lat, lng, accuracy }>
- * opts: { name, deviceShort, serverOffsetMs, shopPoint, demo, dressCheck }
+ * opts: { name, deviceShort, serverOffsetMs, shopPoint, demo, dressCheck, label, position: { lat, lng, accuracy, at } }
  */
 (function () {
   'use strict';
@@ -55,7 +55,9 @@
     return new Promise(function (resolve, reject) {
       var wrap = el('div', 'position:fixed;inset:0;background:#000;z-index:50;display:flex;flex-direction:column;color:#fff;font:15px system-ui,sans-serif');
       var stage = el('div', 'position:relative;flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden');
-      var video = el('video', 'max-width:100%;max-height:100%;transform:scaleX(-1)'); // a mirror, like every selfie camera; the photo itself is not mirrored video.setAttribute('playsinline', ''); video.muted = true; video.autoplay = true;
+      var video = el('video', 'max-width:100%;max-height:100%;transform:scaleX(-1)'); // a mirror, like every selfie camera; the photo itself is not mirrored
+      // Bug fix (18 Dec 2026): this line had slipped into the comment above. Without it an iPhone plays the camera picture in its own full-screen player.
+      video.setAttribute('playsinline', ''); video.muted = true; video.autoplay = true;
       var guide = el('div', 'position:absolute;inset:6%;border:2px dashed rgba(255,255,255,.75);border-radius:10px;pointer-events:none');
       var figure = el('div', 'position:absolute;left:50%;top:14%;width:38%;height:44%;transform:translateX(-50%);border:2px solid rgba(255,255,255,.7);border-radius:50%;pointer-events:none'); // the face
       var hint = el('div', 'padding:10px 14px;text-align:center;background:#14213d', '');
@@ -64,7 +66,11 @@
       var shoot = el('button', 'flex:2;min-height:52px;border:0;border-radius:12px;font:inherit;font-weight:700;background:#2563eb;color:#fff', 'Take photo');
       stage.appendChild(video); stage.appendChild(guide); stage.appendChild(figure); bar.appendChild(cancel); bar.appendChild(shoot);
       wrap.appendChild(hint); wrap.appendChild(stage); wrap.appendChild(bar); document.body.appendChild(wrap);
-      var stream = null, where = locate(), timer = null, done = false;
+      // The location found just before the camera opened (opts.position): used when it is at most 30 s old (the same limit as below);
+      // otherwise the phone is asked again, and if it gives none this time, that position is still used (before: the photo had to be taken again).
+      var known = opts.position && typeof opts.position.lat === 'number' ? opts.position : null;
+      var where = known && Date.now() - known.at < 30000 ? Promise.resolve(known) : locate().then(function (p) { return p || known; });
+      var stream = null, timer = null, done = false;
 
       function close() { done = true; clearInterval(timer); if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); wrap.remove(); }
       var shownAt = Date.now(), live = false;
@@ -86,7 +92,7 @@
         hint.textContent = ok ? (opts.label === 'Check-out' ? 'Check-out selfie. ' : 'Check-in selfie. ') + opts.name + ': your face inside the oval, with the shop visible behind you.'
           : (Date.now() - shownAt > 6000 ? 'The camera picture is black. Wipe the front camera, move to the light, or close and open the app again.' : 'Starting the camera…');
       }
-      cancel.onclick = function () { close(); reject(new Error('Check-in photo cancelled.')); };
+      cancel.onclick = function () { close(); reject(new Error((opts.label || 'Check-in') + ' photo cancelled.')); };
       shoot.onclick = function () {
         if (!landscape() || done) return;
         shoot.disabled = true; hint.textContent = 'Saving the photo…';
