@@ -874,8 +874,8 @@
         return h('li', {}, [h('strong', {}, niceDate(r.from) + (r.to !== r.from ? ' – ' + niceDate(r.to) : '')), ' · ' + r.note, h('div', { class: 'faint' }, r.fromTime ? 'Nobody may be away ' + r.fromTime + '\u2013' + r.toTime : r.rule === 'no-leave' ? 'No leave' : 'Leave counts as 1 violation')]);
       }))]));
     }).catch(function () {});
-    api('myLeaves').then(function (list) {
-      if (!list.length) return;
+    function loadMine() { return api('myLeaves').then(function (list) {
+      if (!list.length) { mine.replaceChildren(); return; }
       mine.replaceChildren(h('div', { class: 'section-title' }, 'My requests'), h('div', { class: 'card' }, [h('ul', { class: 'list' }, list.slice().reverse().slice(0, 20).map(function (r) {
         var li = h('li', {}, [h('div', { class: 'row' }, [h('strong', {}, niceDates(r.dates) + (r.kind === 'half' ? ' · half day ' + r.halfStart : '')), statusChip(r.status, r.waitingFor)]),
           h('div', { class: 'muted' }, r.type + (r.decisionReason ? ' · ' + r.decisionReason : '') + (r.enteredBy ? ' · entered by ' + r.enteredBy : ''))]);
@@ -885,11 +885,22 @@
             reason.value = r.reasonCode; text.value = r.reasonText; send.textContent = 'Save changes'; drawSeg(); window.scrollTo(0, 0);
             title.textContent = 'Change your request';
             editBar.replaceChildren(h('div', { class: 'warn', style: 'margin:0 0 12px' }, ['You are changing the request for ' + niceDates(r.dates) + '. Saving sends it for a decision again. ', button('Stop editing', 'small', function () { VIEWS.apply(); })]));
-          }), confirmButton('Cancel this request', 'tiny danger', 'Tap again to cancel ' + niceDates(r.dates), function () { return run(api('cancelLeave', { id: r.id }), 'Cancelled.').then(VIEWS.apply); })]));
+          }), confirmButton('Cancel this request', 'tiny danger', 'Tap again to cancel ' + niceDates(r.dates), function () {
+            // Bug fix (19 Dec 2026): cancelling one of "My requests" drew the whole screen again, so the dates and reason
+            // being typed above were lost. Now only the list and the result are read again (the cancel can change the
+            // month's count). Cancelling the request that is being changed still starts the screen afresh.
+            var was = editId, btn = tapped;
+            return run(api('cancelLeave', { id: r.id }), 'Cancelled.').then(function () {
+              if (was === r.id || !document.body.contains(mine)) return VIEWS.apply();
+              var li = btn && btn.closest && btn.closest('li'); if (li) { li.classList.add('settled'); li.setAttribute('inert', ''); }
+              preview(true); return loadMine();
+            });
+          })]));
         }
         return li;
       }))]));
-    }).catch(function () {});
+    }); }
+    loadMine().catch(function () {});
   };
 
   // ---------- my month ----------
@@ -1116,7 +1127,7 @@
     });
   }
   window.GJAvatar = avatar;
-  window.GJApp = { twoPass: twoPass, skeleton: skeleton, avatar: avatar, I: I, h: h, show: show, toast: toast, api: api, run: run, button: button, confirmButton: confirmButton, whenOf: whenOf, state: state, VIEWS: VIEWS, go: go, drawTabs: drawTabs,
+  window.GJApp = { lastTap: function () { return tapped; }, twoPass: twoPass, skeleton: skeleton, avatar: avatar, I: I, h: h, show: show, toast: toast, api: api, run: run, button: button, confirmButton: confirmButton, whenOf: whenOf, state: state, VIEWS: VIEWS, go: go, drawTabs: drawTabs,
     niceDate: niceDate, niceDates: niceDates, timeOf: timeOf, todayStr: todayStr, addDays: addDays, statusChip: statusChip, MON: MON, RULE_TEXT: RULE_TEXT, position: position, shiftMonth: shiftMonth, whenIdle: whenIdle, redraw: redraw };
   try { if (navigator.serviceWorker && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js'); } catch (e) { /* the app works without it */ }
   function boot() {

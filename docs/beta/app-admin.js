@@ -227,6 +227,17 @@
     }).catch(function () {});
   };
 
+  // Speed (19 Dec 2026): after the server has accepted an action on one of these lists, the list is read again (a second
+  // server wait of about 1.6 s). Until then the old card stayed as it was, with working buttons. Now the card (or the line)
+  // of the tapped button is greyed and cannot be tapped again at once. A refused action leaves it as it was. Screen only.
+  function after(view) {
+    var b = A.lastTap ? A.lastTap() : null;
+    return function (x) {
+      var c = b && b.closest ? b.closest('li') || b.closest('.card') : null;
+      if (c && c.classList) { c.classList.add('settled'); c.setAttribute('inert', ''); }
+      return view(x);
+    };
+  }
   // ---------- owner: remove or put back any violation ----------
   V.violations = function (month) {
     month = typeof month === 'string' ? month : A.todayStr().slice(0, 7);
@@ -240,8 +251,8 @@
         cards.push(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('strong', {}, v.name + ' · ' + A.niceDate(v.date)), h('span', { class: 'chip ' + (v.removed ? 'blue' : 'red') }, v.removed ? 'Removed' : 'Active')]),
           h('p', {}, A.RULE_TEXT[v.rule] || v.rule), v.note ? h('p', { class: 'muted' }, v.note) : null, note,
           h('div', { class: 'btns' }, v.removed
-            ? button('Put back', '', function () { return run(api('restoreViolation', { id: v.id, note: note.value }), 'Put back.').then(function () { V.violations(month); }); })
-            : button('Remove violation', 'good', function () { return run(api('removeViolation', { id: v.id, note: note.value }), 'Removed.').then(function () { V.violations(month); }); }))]));
+            ? button('Put back', '', function () { return run(api('restoreViolation', { id: v.id, note: note.value }), 'Put back.').then(after(function () { V.violations(month); })); })
+            : button('Remove violation', 'good', function () { return run(api('removeViolation', { id: v.id, note: note.value }), 'Removed.').then(after(function () { V.violations(month); })); }))]));
       });
       if (!list.length) cards.push(h('div', { class: 'card' }, h('p', { class: 'muted' }, 'No violations in this month.')));
       show(cards);
@@ -285,7 +296,7 @@
         h('div', { class: 'card' }, live.length ? h('ul', { class: 'list' }, live.map(function (d) {
           return h('li', {}, [h('div', { class: 'row' }, [h('strong', {}, d.name), h('span', { class: 'chip ' + (d.status === 'approved' ? 'green' : 'amber') }, d.status === 'approved' ? 'Approved' : 'Waiting')]),
             h('div', { class: 'muted' }, (d.label || 'Phone') + ' · asked ' + A.niceDate(new Date(d.requestedAt + 19800000).toISOString().slice(0, 10))),
-            d.status === 'approved' ? h('div', { class: 'btns' }, A.confirmButton('Remove this phone', 'danger', 'Tap again: ' + d.name + ' will not be able to use this phone', function () { return run(api('decideDevice', { id: d.id, approve: false }), 'Phone removed.').then(V.phones); })) : null]);
+            d.status === 'approved' ? h('div', { class: 'btns' }, A.confirmButton('Remove this phone', 'danger', 'Tap again: ' + d.name + ' will not be able to use this phone', function () { return run(api('decideDevice', { id: d.id, approve: false }), 'Phone removed.').then(after(V.phones)); })) : null]);
         })) : h('p', { class: 'muted' }, 'No phones yet.'))]);
     }).catch(function () {});
   };
@@ -335,7 +346,7 @@
   // Owner 24 Nov 2026 (from 1 Dec 2026): excuse a late-informed leave. Proof: ill / family emergency informed 1-2 hours before
   // duty with the ORIGINAL proof seen = emergency leave. Accident / real emergency = no violation at all (also for an absence).
   function excButtons(r, why) {
-    var btns = [], mark = function (kind, msg) { return function () { return run(api('markLeaveException', { id: r.id, kind: kind, note: why.value }), msg).then(function () { V.leaves(); }); }; };
+    var btns = [], mark = function (kind, msg) { return function () { return run(api('markLeaveException', { id: r.id, kind: kind, note: why.value }), msg).then(after(function () { V.leaves(); })); }; };
     var unannounced = r.type === 'Unannounced' || /^Absent/.test(r.status);
     if (!r.proofRuleHours && !r.noticeException) return null; // the rules of 1 Dec 2026 on only
     if (!r.noticeException && r.type === 'Unannounced' && !/^Absent/.test(r.status) && r.proofRuleHours && (r.reasonCode === 'Sick' || r.reasonCode === 'Family emergency') && r.noticeHours >= r.proofRuleHours)
@@ -362,7 +373,7 @@
           excButtons(r, why),
           h('div', { class: 'btns' }, A.confirmButton(running ? 'End this leave today' : over ? 'Cancel this past leave' : 'Cancel this leave', 'danger',
             running ? 'Tap again: the days already taken stay, the rest is given back' : 'Tap again to cancel ' + A.niceDates(r.dates) + ' for ' + r.name,
-            function () { return run(api('cancelLeave', { id: r.id, reason: why.value })).then(function (x) { A.toast(x.dates ? 'Shortened to ' + A.niceDates(x.dates) + '.' : 'Cancelled.'); V.leaves(); }); }))]));
+            function () { return run(api('cancelLeave', { id: r.id, reason: why.value })).then(after(function (x) { A.toast(x.dates ? 'Shortened to ' + A.niceDates(x.dates) + '.' : 'Cancelled.'); V.leaves(); })); }))]));
       });
       show(cards);
     }).catch(function () {});
@@ -434,7 +445,7 @@
       d.list.slice().reverse().forEach(function (r) {
         cards.push(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('strong', {}, A.niceDate(r.from) + ' – ' + A.niceDate(r.to)), h('span', { class: 'chip ' + (r.on === false ? 'blue' : 'amber') }, r.on === false ? 'Off' : 'On')]),
           h('p', {}, r.note + ' · ' + (r.fromTime ? 'Nobody away ' + r.fromTime + '\u2013' + r.toTime : r.rule === 'no-leave' ? 'No leave' : 'Leave = 1 violation')), h('p', { class: 'muted' }, 'Applies to: ' + (r.appliesTo ? r.appliesTo.join(', ') : 'all staff except Anita and Muskan')),
-          button(r.on === false ? 'Switch on' : 'Switch off', 'small', function () { return run(api('saveRestriction', Object.assign({}, r, { on: r.on === false })), 'Saved.').then(V.restrictions); })]));
+          button(r.on === false ? 'Switch on' : 'Switch off', 'small', function () { return run(api('saveRestriction', Object.assign({}, r, { on: r.on === false })), 'Saved.').then(after(V.restrictions)); })]));
       });
       show(cards);
     }).catch(function () {});
@@ -468,8 +479,8 @@
       list.forEach(function (v) {
         var note = h('input', { placeholder: 'Your decision note (required)', maxlength: 200 });
         cards.push(h('div', { class: 'card' }, [h('strong', {}, v.name + ' · ' + A.niceDate(v.date)), h('p', {}, (A.RULE_TEXT[v.rule] || v.rule) + (v.note ? ' — ' + v.note : '')), h('p', { class: 'muted' }, 'Says: ' + v.text), note,
-          h('div', { class: 'btns' }, [button('Uphold', '', function () { return run(api('decideDispute', { id: v.id, uphold: true, note: note.value }), 'Upheld.').then(V.disputes); }),
-            button('Remove violation', 'good', function () { return run(api('decideDispute', { id: v.id, uphold: false, note: note.value }), 'Removed.').then(V.disputes); })])]));
+          h('div', { class: 'btns' }, [button('Uphold', '', function () { return run(api('decideDispute', { id: v.id, uphold: true, note: note.value }), 'Upheld.').then(after(V.disputes)); }),
+            button('Remove violation', 'good', function () { return run(api('decideDispute', { id: v.id, uphold: false, note: note.value }), 'Removed.').then(after(V.disputes)); })])]));
       });
       show(cards);
     }).catch(function () {});
@@ -523,7 +534,7 @@
           h('p', {}, 'At least ' + r.minPresent + ' present of: ' + r.members.join(', ')),
           r.rosterSundayException ? h('p', { class: 'muted' }, 'Sunday exception: roster alone is allowed on Sunday ' + r.rosterSundayException.join(' and ')) : null,
           r.emergencyIfAllPresent ? h('p', { class: 'muted' }, 'Extreme emergency allowed only if present: ' + r.emergencyIfAllPresent.join(' and ')) : null,
-          h('div', { class: 'btns' }, [button(r.on === false ? 'Switch on' : 'Switch off', 'small', function () { return run(api('saveRule', Object.assign({}, r, { on: r.on === false })), 'Saved.').then(function (x) { if (x.rejected && x.rejected.length) A.toast(x.rejected.length + ' approved leave(s) now clash and were marked Rejected – clash.', true); V.rules(); }); }),
+          h('div', { class: 'btns' }, [button(r.on === false ? 'Switch on' : 'Switch off', 'small', function () { return run(api('saveRule', Object.assign({}, r, { on: r.on === false })), 'Saved.').then(after(function (x) { if (x.rejected && x.rejected.length) A.toast(x.rejected.length + ' approved leave(s) now clash and were marked Rejected – clash.', true); V.rules(); })); }),
             button('Change people', 'small', function () { ruleForm(r, s.people); })])]));
       });
       show(cards);
