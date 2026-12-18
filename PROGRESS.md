@@ -509,3 +509,12 @@ Decisions he took (17 Dec, 00:30): Harsh chooses delivery himself in the morning
 - Live check: commit 85c57df on GitHub Pages, names list loads (12 options), 0 console errors. Backup gj-leave-src-2026-12-18-daily.zip uploaded to Drive.
 - Known, not changed: after one faked / wrong far-away point, the next correct point is also marked "doubtful" (compared with the wrong one).
 - Next ideas: deploy the server (one small part); check the camera on a real iPhone; deliveryTimeline / deliveryStaff in the read batch (needs deploy); "Waiting for you" cards and the notifications window were only read, not tested in a browser.
+
+### 19 Dec 2026 00:00 IST – daily run (speed + bugs), app only
+- Baseline: the first full run was disturbed (files changed while it ran); last clean count 564 pass. No Chrome in this run. The 18 Dec server part (delivery timeline "No location" end at 23:59, read-only) is still SERVER DEPLOY PENDING; the app does not depend on it. No server change today (apps-script/Code.js unchanged).
+- Area today: leave apply / edit / cancel, and the manager lists under More.
+- Speed (Aakash / Varun, More › Phones, Violations, Staff leaves, Disputes, Restrictions, Clash rules): after an accepted action the old card stayed with working buttons until the list was read again (second server wait). Now the card / line of the tapped button is greyed and cannot be tapped again as soon as the server accepts (same idea as the 17 Dec Approvals change; a refused action leaves it as it was). Measured on Phones, 1.6 s server: line changes 3.25 s -> 1.65 s after the tap. GJApp.lastTap() added for app-admin.js.
+- Bug fixed (Apply): cancelling one of "My requests" drew the whole screen again and lost the dates, reason and text being typed above. Now only the list and the result are read again; cancelling the request being edited still restarts the screen.
+- Tests: test/daily-2026-12-19.test.js (+ daily-2026-12-19-ui.py, 320 / 390 px, 0 console errors; the 18 Dec app fails it). 566 pass, 0 fail, 1 skipped.
+- Live check: commit 7b17397 on GitHub Pages, names list loads (12), new app.js served, 0 console errors. Backup gj-leave-src-2026-12-19-daily.zip uploaded to Drive.
+- Next ideas: deploy the server (one small part); the add/save forms under More (People, Sunday hours, Grace table) still show a loading page after Save; the "Edit" of a request whose reason is not in the list leaves the reason empty; previewLeave in the read batch (needs deploy).
