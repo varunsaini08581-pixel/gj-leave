@@ -518,3 +518,8 @@ Decisions he took (17 Dec, 00:30): Harsh chooses delivery himself in the morning
 - Tests: test/daily-2026-12-19.test.js (+ daily-2026-12-19-ui.py, 320 / 390 px, 0 console errors; the 18 Dec app fails it). 566 pass, 0 fail, 1 skipped.
 - Live check: commit 7b17397 on GitHub Pages, names list loads (12), new app.js served, 0 console errors. Backup gj-leave-src-2026-12-19-daily.zip uploaded to Drive.
 - Next ideas: deploy the server (one small part); the add/save forms under More (People, Sunday hours, Grace table) still show a loading page after Save; the "Edit" of a request whose reason is not in the list leaves the reason empty; previewLeave in the read batch (needs deploy).
+
+## 19 Dec 2026 ~16:40 IST — owner: Aakash's hand-entered check-in / check-out once a month per person (SERVER DEPLOY PENDING)
+- attendance.js assertManualQuota: for a manager (Aakash), manualCheckIn is refused (BLOCKED) when a check-in for that person was already entered by a manager earlier in the same calendar month; manualCheckOut is counted separately. Varun (owner) is not limited. The message names the earlier date and says "Ask Varun". The screens (More › Enter a check-in / Enter a forgotten check-out) say "You can do this once a month per person" for Aakash.
+- test/manual-quota.test.js. Full suite 564 pass + 3 that failed only because an earlier killed run was still going beside it (round16 M3a/M3b, daily-2026-12-18 UI); they pass alone (18/18).
+- Needs Chrome on his laptop: paste apps-script/Code.js, save, Deploy > new version (also takes the 18 Dec read-only delivery fix live).

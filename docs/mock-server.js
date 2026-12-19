@@ -2635,6 +2635,21 @@
     });
   }
 
+  /**
+   * Owner 19 Dec 2026: Aakash may enter a check-in for a person only once a calendar month, and a check-out only
+   * once a month (separately). Varun is not limited. Entries Aakash made earlier in the month count.
+   */
+  function assertManualQuota(ctx, actor, person, date, kind) {
+    if (actor.role !== 'manager') return;
+    var month = date.slice(0, 7);
+    var managers = {}; ctx.db.rows('People').forEach(function (p) { if (p.role === 'manager') managers[p.id] = 1; });
+    var used = ctx.db.rows('Punches').filter(function (x) {
+      return x.personId === person.id && x.kind === kind && x.date.slice(0, 7) === month && managers[x.enteredBy] && String(x.flag || '').indexOf('entered-by-manager') !== -1;
+    })[0];
+    if (used) H.fail('BLOCKED', 'A ' + (kind === 'in' ? 'check-in' : 'check-out') + ' for ' + person.name + ' was already entered by hand this month (' +
+      used.date.slice(8) + '-' + used.date.slice(5, 7) + '). Aakash can do it only once a month per person. Ask Varun.');
+  }
+
   /** When a phone or camera fails: Aakash enters the check-in, labelled "entered by Aakash", with a reason. */
   function manualCheckIn(ctx, actor, a) {
     return ctx.env.withLock(function () {
@@ -2646,6 +2661,7 @@
       if (!String(a.reason || '').trim()) H.fail('REASON', 'Write why the person could not check in.');
       if (!Cal.isTime(a.time)) H.fail('BLOCKED', 'Enter the exact arrival time.');
       if (punchesToday(ctx, a.personId, date, 'in').length) H.fail('BLOCKED', 'Already checked in today.');
+      assertManualQuota(ctx, actor, person, date, 'in');
       var at = Core.toMs(date, a.time);
       if (at > ctx.now) H.fail('BLOCKED', 'The time cannot be in the future.');
       // The person was at work: an absence the evening job has already recorded for that day is taken back.
@@ -2676,6 +2692,7 @@
       var pin = punchesToday(ctx, a.personId, date, 'in')[0];
       if (!pin) H.fail('BLOCKED', 'There is no check-in on that day.');
       if (punchesToday(ctx, a.personId, date, 'out').length) H.fail('BLOCKED', 'Already checked out on that day.');
+      assertManualQuota(ctx, actor, person, date, 'out');
       var at = Core.toMs(date, a.time);
       if (at > ctx.now || at < pin.at) H.fail('BLOCKED', 'The time must be after the check-in and not in the future.');
       var r = checkOut({ db: ctx.db, env: ctx.env, now: at, stampNow: ctx.now }, { id: person.id, name: person.name, role: person.role, deviceId: '' }, { byHand: true });

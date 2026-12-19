@@ -167,7 +167,7 @@
   V.manualin = function () {
     run(api('incidentItems')).then(function (d) {
       var who = h('select', {}, d.people.map(function (p) { return h('option', { value: p.id }, p.name); })), day = h('input', { type: 'date', value: A.todayStr(), max: A.todayStr() }), time = h('input', { type: 'time' }), why = h('input', { placeholder: 'Why could the person not check in?', maxlength: 120 }), out = h('div', {});
-      show([back(), h('h1', {}, 'Enter a check-in'), h('p', { class: 'sub' }, 'Only when the phone or camera failed. It is labelled "entered by ' + state.me.name + '" and has no photo. If the evening job already marked the person absent for that day, the absence and its violation are taken back.'),
+      show([back(), h('h1', {}, 'Enter a check-in'), h('p', { class: 'sub' }, 'Only when the phone or camera failed. It is labelled "entered by ' + state.me.name + '" and has no photo. If the evening job already marked the person absent for that day, the absence and its violation are taken back.' + (state.me.role === 'manager' ? ' You can do this once a month per person.' : '')),
         h('div', { class: 'card' }, [field('Staff member', who), field('Date', day), field('Arrival time', time), field('Reason', why), h('div', { class: 'btns' }, button('Save check-in', 'primary', function () {
           return run(api('manualCheckIn', { personId: who.value, date: day.value, time: time.value, reason: why.value })).then(function (r) { out.replaceChildren(h('div', { class: 'result green' }, 'Saved. ' + (r.lateMinutes > 10 ? r.lateMinutes + ' min late.' : 'On time.'))); });
         })), out])]);
@@ -198,7 +198,7 @@
     run(api('incidentItems')).then(function (d) {
       var who = h('select', {}, d.people.map(function (p) { return h('option', { value: p.id }, p.name); })), date = h('input', { type: 'date', value: A.todayStr(), max: A.todayStr() }),
         time = h('input', { type: 'time' }), why = h('input', { placeholder: 'Why is it entered by hand?', maxlength: 120 }), out = h('div', {});
-      show([back(), h('h1', {}, 'Enter a forgotten check-out'), h('p', { class: 'sub' }, 'When someone left without checking out. It is labelled "entered by ' + state.me.name + '".'),
+      show([back(), h('h1', {}, 'Enter a forgotten check-out'), h('p', { class: 'sub' }, 'When someone left without checking out. It is labelled "entered by ' + state.me.name + '".' + (state.me.role === 'manager' ? ' You can do this once a month per person.' : '')),
         h('div', { class: 'card' }, [field('Staff member', who), field('Date', date), field('Time the person left', time), field('Reason', why), h('div', { class: 'btns' }, button('Save check-out', 'primary', function () {
           return run(api('manualCheckOut', { personId: who.value, date: date.value, time: time.value, reason: why.value })).then(function (r) { out.replaceChildren(h('div', { class: 'result green' }, 'Saved. ' + (r.earlyMinutes > 0 ? r.earlyMinutes + ' min before duty end.' : 'After duty end.'))); });
         })), out]),
