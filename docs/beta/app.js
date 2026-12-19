@@ -769,11 +769,14 @@
     return row;
   }
   var effectTimer;
-  function effectInto(box, args) {
+  function effectInto(box, args, now) {
     clearTimeout(effectTimer);
+    // Bug fix (20 Dec 2026): only the answer to the LAST question is shown. A slower earlier answer (10 min) used to
+    // arrive after the later one (40 min) and said "Up to 15 min is free" for a 40-min outing.
+    var my = box._effSeq = (box._effSeq || 0) + 1;
     effectTimer = setTimeout(function () {
-      api('effect', args).then(function (r) { box.replaceChildren.apply(box, r.lines.map(function (l) { return h('div', { class: 'warn' }, l); })); }).catch(function () {});
-    }, 350);
+      api('effect', args).then(function (r) { if (my !== box._effSeq) return; box.replaceChildren.apply(box, r.lines.map(function (l) { return h('div', { class: 'warn' }, l); })); }).catch(function () {});
+    }, now ? 0 : 350); // a picked time / date / kind is asked at once; typed minutes wait for a pause
   }
   function shortCard(t) {
     var c = h('div', { class: 'card' }, h('h2', {}, [I('late', 18), 'Late or leaving early']));
@@ -788,7 +791,7 @@
     c.appendChild(h('p', { class: 'muted' }, 'Ask before duty start (late) or before you leave (early). After Aakash approves, the minutes are "informed".'));
     c.appendChild(seg);
     var eff2 = h('div', {});
-    function upd() { if (time.value) effectInto(eff2, { kind: kind, time: time.value, date: date.value }); }
+    function upd() { if (time.value) effectInto(eff2, { kind: kind, time: time.value, date: date.value }, true); }
     time.addEventListener('change', upd); date.addEventListener('change', upd); seg.addEventListener('click', upd);
     c.appendChild(h('div', { class: 'grid2' }, [h('div', {}, [h('label', {}, 'Date'), date]), h('div', {}, [h('label', {}, 'Exact time'), time])]));
     c.appendChild(eff2);
@@ -836,7 +839,7 @@
           if (p.decision !== 'blocked' && p.decision !== 'auto' && p.decision !== 'recorded') kids.push(h('p', { class: 'muted', style: 'margin-top:6px' }, p.reasons.join(' ')));
           (p.warnings || []).forEach(function (w) {
             var box = h('div', { class: /^This is request number/.test(w) ? 'warn red' : 'warn' }, w);
-            if (/extreme emergency/.test(w)) box.appendChild(button(f.extremeEmergency ? 'Marked as extreme emergency' : 'Mark as extreme emergency', 'small', function () { f.extremeEmergency = !f.extremeEmergency; preview(); }));
+            if (/extreme emergency/.test(w)) box.appendChild(button(f.extremeEmergency ? 'Marked as extreme emergency' : 'Mark as extreme emergency', 'small', function () { f.extremeEmergency = !f.extremeEmergency; preview(true); }));
             kids.push(box);
           });
           if (p.quota) kids.push(h('div', { style: 'margin-top:10px' }, [h('div', { class: 'row' }, [h('span', { class: 'muted' }, 'Leaves this month after this'), h('strong', { class: 'num' }, p.quota.total + ' of 5')]),
@@ -852,15 +855,17 @@
       }, now ? 0 : 350); // the first preview of a fresh screen is asked at once (no typing to wait for)
     }
     function drawSeg(now) {
-      seg.replaceChildren(h('button', { class: f.kind === 'full' ? 'on' : '', type: 'button', onclick: function () { f.kind = 'full'; drawSeg(); } }, 'Full day(s)'),
-        h('button', { class: f.kind === 'half' ? 'on' : '', type: 'button', onclick: function () { f.kind = 'half'; drawSeg(); } }, 'Half day'));
+      seg.replaceChildren(h('button', { class: f.kind === 'full' ? 'on' : '', type: 'button', onclick: function () { f.kind = 'full'; drawSeg(true); } }, 'Full day(s)'),
+        h('button', { class: f.kind === 'half' ? 'on' : '', type: 'button', onclick: function () { f.kind = 'half'; drawSeg(true); } }, 'Half day'));
       toWrap.hidden = f.kind === 'half'; halfWrap.hidden = f.kind !== 'half'; if (typeof dayLabel !== 'undefined' && dayLabel) dayLabel.textContent = f.kind === 'half' ? 'Date' : 'First day'; preview(now === true);
     }
-    from.addEventListener('change', function () { if (to.value < from.value) to.value = from.value; preview(); });
-    [to, half].forEach(function (el) { el.addEventListener('change', preview); });
-    reason.addEventListener('change', function () { touched = true; preview(); });
-    text.addEventListener('input', preview);
-    text.addEventListener('blur', function () { touched = true; preview(); });
+    // Speed (20 Dec 2026): a picked date, reason or Full / Half is one finished choice: the result is asked at once.
+    // Only typing in the text box still waits 350 ms for a pause (fewer server questions while typing).
+    from.addEventListener('change', function () { if (to.value < from.value) to.value = from.value; preview(true); });
+    [to, half].forEach(function (el) { el.addEventListener('change', function () { preview(true); }); });
+    reason.addEventListener('change', function () { touched = true; preview(true); });
+    text.addEventListener('input', function () { preview(); });
+    text.addEventListener('blur', function () { touched = true; preview(true); });
     var title = h('h1', {}, 'Apply for leave'), editBar = h('div', {}), dayLabel = null;
     dayLabel = h('label', {}, 'First day');
     withIcon(send, 'home-early', 18);
@@ -882,7 +887,7 @@
         if (r.status === 'Approved' || /^(Pending|Special)/.test(r.status)) {
           li.appendChild(h('div', { class: 'btns' }, [button('Edit', 'tiny', function () {
             editId = r.id; f.kind = r.kind; from.value = r.dates[0]; to.value = r.dates[r.dates.length - 1]; half.value = r.halfStart || state.me.dutyStart;
-            reason.value = r.reasonCode; text.value = r.reasonText; send.textContent = 'Save changes'; drawSeg(); window.scrollTo(0, 0);
+            reason.value = r.reasonCode; text.value = r.reasonText; send.textContent = 'Save changes'; drawSeg(true); window.scrollTo(0, 0);
             title.textContent = 'Change your request';
             editBar.replaceChildren(h('div', { class: 'warn', style: 'margin:0 0 12px' }, ['You are changing the request for ' + niceDates(r.dates) + '. Saving sends it for a decision again. ', button('Stop editing', 'small', function () { VIEWS.apply(); })]));
           }), confirmButton('Cancel this request', 'tiny danger', 'Tap again to cancel ' + niceDates(r.dates), function () {
