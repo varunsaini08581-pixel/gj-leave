@@ -263,10 +263,20 @@
   V.sunday = function () {
     run(api('getSettings')).then(function (s) {
       var st = h('input', { type: 'time', value: s.settings.sundayDutyStart || '12:00' }), en = h('input', { type: 'time', value: s.settings.sundayDutyEnd || '17:00' });
+      var s0 = st.value, e0 = en.value; // as stored on the server (the server uses the same defaults)
+      // 21 Dec 2026. Bug: the start was always saved first and the server checks it against the end STORED then, so moving the
+      // hours past the old end (12:00–17:00 -> 18:00–20:00) was refused ("The Sunday end must be after the start"). Now the end
+      // goes first when the new start is not before the stored end. Speed: only a changed time is sent (one server wait, not two).
+      function sundaySave() {
+        var s1 = st.value, e1 = en.value, both = s1 === s0 && e1 === e0;
+        var calls = [];
+        if (both || s1 !== s0) calls.push({ key: 'sundayDutyStart', value: s1 });
+        if (both || e1 !== e0) calls.push({ key: 'sundayDutyEnd', value: e1 });
+        if (calls.length === 2 && !(s1 < e0)) calls.reverse();
+        return calls.reduce(function (p, c, i) { return p.then(function () { return run(api('setSetting', c), i === calls.length - 1 ? 'Saved.' : ''); }); }, Promise.resolve()).then(V.sunday);
+      }
       show([back(), h('h1', {}, 'Sunday duty hours'), h('p', { class: 'sub' }, 'On Sundays these hours apply to everyone who works that Sunday (roster Sundays off are not affected). Late, early, absent and leave notice on a Sunday are counted from these hours.'),
-        h('div', { class: 'card' }, [field('Start', st), field('End', en), h('div', { class: 'btns' }, button('Save', 'primary', function () {
-          return run(api('setSetting', { key: 'sundayDutyStart', value: st.value })).then(function () { return run(api('setSetting', { key: 'sundayDutyEnd', value: en.value }), 'Saved.'); }).then(V.sunday);
-        }))])]);
+        h('div', { class: 'card' }, [field('Start', st), field('End', en), h('div', { class: 'btns' }, button('Save', 'primary', sundaySave))])]);
     }).catch(function () {});
   };
 
@@ -505,7 +515,13 @@
     var name = h('input', { value: p.name }), group = h('input', { value: p.group }), role = h('select', {}, ['staff', 'manager', 'owner'].map(function (r) { return h('option', { value: r }, r); }));
     var ds = h('input', { type: 'time', value: p.dutyStart }), de = h('input', { type: 'time', value: p.dutyEnd }), email = h('input', { type: 'email', value: p.email || '', placeholder: 'For email alerts (optional)' }), phone = h('input', { value: p.phone || '', inputmode: 'numeric' });
     var sun = h('select', {}, [['[1,2]', '1st and 2nd Sunday'], ['[3,4]', '3rd and 4th Sunday'], ['[]', 'No Sunday off'], ['"every"', 'Every Sunday']].map(function (o) { return h('option', { value: o[0] }, o[1]); }));
-    role.value = p.role; sun.value = JSON.stringify(p.sundayOff);
+    // 21 Dec 2026. Bug: a Sunday roster the server accepts but this list does not offer (for example only the 2nd Sunday)
+    // left the choice empty and every Save of that person failed. It is now offered as it is, so it stays unless changed.
+    var sunNow = JSON.stringify(p.sundayOff);
+    if (sunNow && ![].some.call(sun.options, function (o) { return o.value === sunNow; })) {
+      sun.appendChild(h('option', { value: sunNow }, Array.isArray(p.sundayOff) ? (p.sundayOff.length ? 'Sundays ' + p.sundayOff.join(', ') + ' off (as now)' : 'No Sunday off') : sunNow));
+    }
+    role.value = p.role; sun.value = sunNow;
     function tick(label, key) { var cb = h('input', { type: 'checkbox', class: 'tick' }); cb.checked = key === 'active' ? p.active !== false : !!p[key]; return { key: key, cb: cb, el: h('label', { style: 'font-weight:400;margin:6px 0' }, [cb, label]) }; }
     var ticks = [tick('Active', 'active'), tick('No approval needed (recorded only)', 'noApproval'), tick('Clash rules do not block this person', 'noClash'), tick('Not on payroll (no quota or deduction)', 'noQuota'), tick('Exempt from the dress check', 'dressExempt')];
     show([button('‹ Back', 'small', function () { open('people'); }), h('h1', {}, p.id ? 'Edit ' + p.name : 'New person'),
