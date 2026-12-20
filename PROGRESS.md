@@ -534,3 +534,15 @@ Decisions he took (17 Dec, 00:30): Harsh chooses delivery himself in the morning
 - Seen, not changed (rule question): the late / early effect shows the bank cost even when the request would be refused (for example a late arrival asked after duty start, or a time before duty start shows nothing). The refusal comes only after "Ask Aakash".
 - Live check: commit b751bf3 on GitHub Pages, names list loads (12), new app.js served, 0 console errors. Backup gj-leave-src-2026-12-20-daily.zip uploaded to Drive.
 - Next ideas: after "Ask Aakash" (late / early / going out) the Today screen is read again (second server wait); a write answer that carries the fresh Today would need a server change (propose). The forms under More (People, Sunday hours, Grace table) still show a loading page after Save.
+
+### 21 Dec 2026 00:00 IST – daily run (speed + bugs), app only
+- Baseline: 569 pass, 0 fail, 1 skipped. Server version 15 live, nothing pending. No server change today (apps-script/Code.js unchanged), so no Chrome deploy.
+- Measured: tabs 21-55 ms (tools/perf/real.py, noise, same as 20 Dec); app opening (tools/perf/open.py, phone network): Today from the kept copy 0.38 s, fresh Today 2.0 s (one server wait), same as before. Live server 'names' (3 POSTs): 0.8-1.2 s a call, 78-91 ms our own code (first cold call 2.0 s). Nothing left on these paths without a server change.
+- Area today: owner screens (More › Sunday duty hours, People, Shop-closed days, Grace table read through).
+- Bug fixed (Sunday duty hours): the start was always saved first and the server checks it against the end stored at that moment, so moving the hours past the old end (12:00–17:00 -> 18:00–20:00) was refused ("The Sunday end must be after the start") and only two separate saves worked. Now the end is saved first when the new start is not before the stored end. Server check unchanged.
+- Speed (same screen): only a changed time is sent. One time changed: "Saved." after 1 server wait instead of 2 (1.2 s mock: 2.44 s -> 1.23 s; real ~3.2 s -> ~1.6 s). Both changed: two waits as before.
+- Bug fixed (People › Edit): a Sunday roster the server accepts but the 4 choices do not offer (e.g. only the 2nd Sunday) left the choice empty and every Save of that person failed ("Something went wrong"). That roster is now offered "as now" and kept unless changed.
+- Tests: test/daily-2026-12-21.test.js (+ daily-2026-12-21-ui.py, owner varun, 320 / 390 px, 0 console errors; the 20 Dec app fails it). 571 pass, 0 fail, 1 skipped.
+- Live check: commit 47075c3 on GitHub Pages, names list loads (12), new app-admin.js served, 0 console errors. Backup gj-leave-src-2026-12-21-daily.zip uploaded to Drive.
+- Seen, not changed (validation): Grace table: an emptied number box is saved as 0 (= no grace) without a warning.
+- Next ideas: a write answer that carries the fresh Today (server change, propose); People save shows the old kept list for a moment before the fresh one.
