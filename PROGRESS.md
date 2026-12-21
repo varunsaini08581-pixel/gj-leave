@@ -546,3 +546,13 @@ Decisions he took (17 Dec, 00:30): Harsh chooses delivery himself in the morning
 - Live check: commit 47075c3 on GitHub Pages, names list loads (12), new app-admin.js served, 0 console errors. Backup gj-leave-src-2026-12-21-daily.zip uploaded to Drive.
 - Seen, not changed (validation): Grace table: an emptied number box is saved as 0 (= no grace) without a warning.
 - Next ideas: a write answer that carries the fresh Today (server change, propose); People save shows the old kept list for a moment before the fresh one.
+
+## 21 Dec 2026 ~13:00 IST — owner: Raunak's laptop-buying trips (check in / out outside the shop)
+- Owner: when Raunak goes to Delhi or anywhere to buy laptops, the app should show "going to buy laptops" and let him pick the place (Suman Computers, Nehru Place, anywhere in Delhi), and he can check in and check out outside the shop.
+- Built on the delivery day (same rules: check in / out from anywhere at any time, location required, no late / early, short time cut, no overtime; timeline with map for Aakash / Varun).
+- Start screen: "Why are you going out today?" Delivery / Buying laptops. Buying laptops: Suman Computers, Nehru Place (Delhi), Delhi (another market), Somewhere else (write it). Today card shows "Buying laptops today · <place>".
+- Labels: "I am working outside the shop today", More › "Who can work outside the shop", "Timeline: delivery and laptop buying". Daily summary line says "buying laptops".
+- Server: DeliveryDays.kind ('delivery' | 'stock'), SCHEMA_VERSION 7 (needs setupOrUpgrade after deploy), SERVER_VERSION 15. The "Buying laptops" choice shows only when the server is 15+.
+- Raunak to be switched on (Settings deliveryPeople = ["harsh","raunak"]).
+- Test: test/stock-trip.test.js. UI check with screenshots (demo: Raunak switched on).
+- Not decided by the owner (my choice, easy to change): the same pay rule as delivery (short time cut, no overtime); one on/off list for both delivery and buying laptops; Suman Computers has no fixed map point (the timeline shows where he actually went).

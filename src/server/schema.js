@@ -31,7 +31,7 @@
     Audit: ['id', 'at', 'actor', 'action', 'ref', 'detail'],
     Settings: ['key', 'value', 'updatedAt', 'updatedBy'],
     // Owner 17 Dec 2026: delivery days and their location points (never changed or deleted).
-    DeliveryDays: ['id', 'personId', 'date', 'state', 'place', 'placeOther', 'googleShare', 'startedAt', 'updatedAt', 'status'],
+    DeliveryDays: ['id', 'personId', 'date', 'state', 'place', 'placeOther', 'googleShare', 'startedAt', 'updatedAt', 'status', 'kind'],
     DeliveryPoints: ['id', 'personId', 'date', 'dayId', 'kind', 'at', 'takenAt', 'clientAt', 'lat', 'lng', 'accuracy', 'photoId', 'note', 'flag']
   };
 
@@ -49,7 +49,7 @@
   var BOOL_COLS = ['noApproval', 'noClash', 'noQuota', 'dressExempt', 'active', 'on', 'extremeEmergency', 'penaltyEmergency',
     'restrictionViolation', 'informed', 'signedOut', 'googleShare'];
 
-  var SCHEMA_VERSION = 6; // 5: Restrictions.fromTime / toTime (owner, 30 Nov 2026); 6: DeliveryDays, DeliveryPoints (17 Dec 2026)
+  var SCHEMA_VERSION = 7; // 5: Restrictions.fromTime / toTime (owner, 30 Nov 2026); 6: DeliveryDays, DeliveryPoints (17 Dec 2026); 7: DeliveryDays.kind (laptop-buying trips, 21 Dec 2026)
   // Tabs added after the first version: an older Sheet may rightly not have them yet. Every other
   // missing tab on a Sheet that is in use means a tab was renamed or deleted by hand.
   var TAB_SINCE = { Thumbs: 2, DeliveryDays: 6, DeliveryPoints: 6 };

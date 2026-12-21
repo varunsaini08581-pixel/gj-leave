@@ -60,9 +60,9 @@ async def one(p, port, width):
     await page.wait_for_selector('text=Location is off', timeout=GPS + 3000); await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); await page.wait_for_timeout(WAIT + 700)
     res['red-box-stays'] = 'Location is off. Check-in is not allowed' in await text(page); res['wide'] = max(res['wide'], await wide(page))
     # 2. delivery day: chosen, checked in; points waiting on the phone are sent although the first draw is the kept copy
-    await page.evaluate("G.fail=0;G.ms=30"); await page.click('button:has-text("I am on delivery today")'); await page.wait_for_function("document.querySelectorAll('select')[1].options.length>5")
+    await page.evaluate("G.fail=0;G.ms=30"); await page.click('button:has-text("I am working outside the shop today")'); await page.wait_for_function("document.querySelectorAll('select')[1].options.length>5")
     await page.evaluate("()=>{const s=document.querySelectorAll('select')[1];s.selectedIndex=1;s.dispatchEvent(new Event('change'))}"); res['wide'] = max(res['wide'], await wide(page))
-    await page.click('button:has-text("start the delivery day")'); await page.wait_for_selector('button:has-text("Not on delivery")', timeout=9000); await page.wait_for_timeout(WAIT + 900)
+    await page.click('button:has-text("Allow location and start the day")'); await page.wait_for_selector('button:has-text("Not going out")', timeout=9000); await page.wait_for_timeout(WAIT + 900)
     await page.evaluate(CAM); await page.evaluate(TAP); await page.wait_for_selector('text=Location is on', timeout=12000); await page.wait_for_timeout(2 * WAIT + 600)
     res['wide'] = max(res['wide'], await wide(page))
     points = "()=>GJMock.data.DeliveryPoints.filter(x=>x.kind==='track').length"
@@ -82,17 +82,17 @@ async def one(p, port, width):
     await ctx2.route('**/config.js*', cfg); await ctx2.route(API, w.answer); await ctx2.route('https://cdn.jsdelivr.net/**', nomap); w.ctx = ctx2
     page = await w.signin('aakash', errs, W); await page.wait_for_timeout(2 * WAIT)
     async def tl():
-        await page.click('#tabs >> text=More'); await page.wait_for_timeout(WAIT + 300); t = time.time(); await page.click('.menu-item:has-text("Delivery timeline")'); await page.wait_for_selector('text=The day, step by step', timeout=15000); return round((time.time() - t) * 1000)
+        await page.click('#tabs >> text=More'); await page.wait_for_timeout(WAIT + 300); t = time.time(); await page.click('.menu-item:has-text("Timeline: delivery and laptop buying")'); await page.wait_for_selector('text=The day, step by step', timeout=15000); return round((time.time() - t) * 1000)
     f0 = w.count('pushFlush'); res['timeline-first'] = await tl(); await page.wait_for_timeout(2 * WAIT + 500); res['timeline-again'] = await tl(); await page.wait_for_timeout(2 * WAIT + 900)
     res['timeline-flushes'] = w.count('pushFlush') - f0; res['timeline-fresh'] = not await page.evaluate("document.querySelector('#app').classList.contains('stale')"); res['wide'] = max(res['wide'], await wide(page))
     # a fresh answer is drawn over the kept copy (the list of people does not count as "typing")
     await w.srv.evaluate("GJMock.data.DeliveryDays.forEach(d=>{d.place='Zirakpur'})"); await tl(); await page.wait_for_timeout(2 * WAIT + 600); res['timeline-updated'] = 'Zirakpur' in await text(page)
-    t = time.time(); await page.evaluate("()=>{const d=document.querySelector('#app input[type=date]');d.value='2026-12-14';d.dispatchEvent(new Event('change'))}"); await page.wait_for_selector('text=was not on delivery', timeout=9000); res['timeline-other-day'] = round((time.time() - t) * 1000)
+    t = time.time(); await page.evaluate("()=>{const d=document.querySelector('#app input[type=date]');d.value='2026-12-14';d.dispatchEvent(new Event('change'))}"); await page.wait_for_selector('text=was not outside the shop', timeout=9000); res['timeline-other-day'] = round((time.time() - t) * 1000)
     await page.evaluate("localStorage.removeItem('gjleave.kept')"); await page.reload(); await page.wait_for_selector('text=Hello,'); await page.wait_for_timeout(2 * WAIT)
-    await page.click('#tabs >> text=More'); await page.wait_for_timeout(WAIT); await page.click('.menu-item:has-text("Delivery timeline")'); await page.wait_for_timeout(150); await page.click('#tabs >> text=Approvals'); await page.wait_for_timeout(3 * WAIT)
+    await page.click('#tabs >> text=More'); await page.wait_for_timeout(WAIT); await page.click('.menu-item:has-text("Timeline: delivery and laptop buying")'); await page.wait_for_timeout(150); await page.click('#tabs >> text=Approvals'); await page.wait_for_timeout(3 * WAIT)
     res['stays-off-other-tab'] = (await text(page)).startswith('Approvals')
     await page.evaluate("localStorage.removeItem('gjleave.kept')"); await page.reload(); await page.wait_for_selector('text=Hello,'); await page.wait_for_timeout(2 * WAIT)
-    await page.click('#tabs >> text=More'); await page.wait_for_timeout(WAIT); w.down = True; await page.click('.menu-item:has-text("Who can go on delivery")'); await page.wait_for_timeout(1200); res['error-shown'] = 'Could not load' in await text(page); w.down = False
+    await page.click('#tabs >> text=More'); await page.wait_for_timeout(WAIT); w.down = True; await page.click('.menu-item:has-text("Who can work outside the shop")'); await page.wait_for_timeout(1200); res['error-shown'] = 'Could not load' in await text(page); w.down = False
     if res['error-shown']:
         await page.click('button:has-text("Try again")'); await page.wait_for_selector('text=switch off', timeout=9000); await page.click('button:has-text("switch off")'); await page.wait_for_timeout(2 * WAIT + 900)
         res['switched'] = await page.locator('button:has-text("switch off")').count(); res['wide'] = max(res['wide'], await wide(page))

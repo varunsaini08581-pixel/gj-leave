@@ -47,7 +47,7 @@
     return h('div', { class: 'warn', style: 'border-left:4px solid #c62828' }, [
       h('strong', {}, denied ? 'Location is not allowed. You cannot check in today.' : 'Location must stay ON the whole day.'),
       h('ul', { class: 'list', style: 'margin:6px 0 0' }, [
-        h('li', {}, 'Without location the app does not let you check in on a delivery day.'),
+        h('li', {}, 'Without location the app does not let you check in on a day outside the shop.'),
         h('li', {}, 'No check-in = the day counts as leave without notice, and you are marked absent.'),
         h('li', {}, 'Keep this app open while you travel. Aakash and Varun see where you went, and any time with no location.'),
         h('li', {}, 'Every place and time is saved by the server and cannot be changed or deleted.')]),
@@ -55,7 +55,22 @@
   }
 
   // ---------- "I am on delivery today" ----------
+  // Owner 21 Dec 2026: Raunak goes out to buy laptops (Suman Computers, Nehru Place, anywhere in Delhi or elsewhere).
+  var STOCK_PLACES = ['Suman Computers', 'Nehru Place, Delhi', 'Delhi (another market)'];
   V.deliverystart = function () {
+    var canStock = (state.me && state.me.serverVersion || 0) >= 15;
+    var kind = 'delivery';
+    var kindBtns = h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' });
+    var stockPlace = '', stockOther = h('input', { type: 'text', maxlength: 120, placeholder: 'Shop name and area / city' });
+    var stockList = h('div', {});
+    var stockOtherBox = h('div', { hidden: true }, field('Other: write the place', stockOther));
+    function drawStock() {
+      stockList.replaceChildren.apply(stockList, STOCK_PLACES.concat(['Other']).map(function (n) {
+        return h('div', { style: 'margin:6px 0' }, button((stockPlace === n ? '● ' : '○ ') + (n === 'Other' ? 'Somewhere else (write it)' : n), stockPlace === n ? 'primary' : 'outline', function () { stockPlace = n; stockOtherBox.hidden = n !== 'Other'; drawStock(); }));
+      }));
+    }
+    drawStock();
+    var stockCard = h('div', { class: 'card', hidden: true }, [h('h2', {}, [I('pin', 18), 'Where are you going to buy laptops?']), stockList, stockOtherBox]);
     var stSel = h('select', {}, [h('option', { value: '' }, 'Loading states…')]);
     var placeSel = h('select', { disabled: true }, [h('option', { value: '' }, 'Choose the state first')]);
     var find = h('input', { type: 'search', placeholder: 'Type to find (district or town)', autocomplete: 'off' });
@@ -85,8 +100,20 @@
       Object.keys(d).forEach(function (n) { stSel.appendChild(h('option', { value: n }, n)); });
       if (d.Haryana) { stSel.value = 'Haryana'; fillPlaces(); }
     }).catch(function () { stSel.replaceChildren(h('option', { value: '' }, 'The list could not load. Check the internet.')); });
-    var go = button('Allow location and start the delivery day', 'primary xl', function () {
+    var deliveryCard, title = h('h1', {}, 'On delivery today');
+    var go = button('Allow location and start the day', 'primary xl', function () {
       errBox.replaceChildren();
+      if (kind === 'stock') {
+        if (!stockPlace) { toast('Choose where you are going.', true); return; }
+        if (stockPlace === 'Other' && !stockOther.value.trim()) { toast('Write the place under Other.', true); return; }
+        return locate().then(function (pos) {
+          return run(api('deliveryStart', { kind: 'stock', state: '', place: stockPlace, placeOther: stockPlace === 'Other' ? stockOther.value : '',
+            lat: pos.lat, lng: pos.lng, accuracy: pos.accuracy, clientAt: pos.clientAt }), 'Laptop-buying trip started. Now check in.').then(function () { A.go('home'); });
+        }, function (e) {
+          errBox.replaceChildren(locationRules(true), h('p', { class: 'muted' }, e.message));
+          errBox.scrollIntoView && errBox.scrollIntoView({ behavior: 'smooth' });
+        });
+      }
       if (!stSel.value) { toast('Choose the state.', true); return; }
       if (!placeSel.value) { toast('Choose the district or town, or Other.', true); return; }
       if (placeSel.value === 'Other' && !other.value.trim()) { toast('Write the place under Other.', true); return; }
@@ -98,9 +125,17 @@
         errBox.scrollIntoView && errBox.scrollIntoView({ behavior: 'smooth' });
       });
     });
-    show([back('home'), h('h1', {}, 'On delivery today'), h('p', { class: 'sub' }, 'Check-in and check-out work from anywhere, at any time. Late and early do not count today; time short of your duty hours is cut, and extra time is not overtime.'),
-      locationRules(false),
-      h('div', { class: 'card' }, [h('h2', {}, [I('pin', 18), 'Where are you going?']), field('State', stSel), field('Find', find), field('District or town', placeSel), otherBox]),
+    deliveryCard = h('div', { class: 'card' }, [h('h2', {}, [I('pin', 18), 'Where are you going?']), field('State', stSel), field('Find', find), field('District or town', placeSel), otherBox]);
+    function setKind(k) {
+      kind = k; deliveryCard.hidden = k === 'stock'; stockCard.hidden = k !== 'stock';
+      title.textContent = k === 'stock' ? 'Buying laptops today' : 'On delivery today';
+      kindBtns.replaceChildren(button('Delivery', k === 'delivery' ? 'primary' : 'outline', function () { setKind('delivery'); }),
+        button('Buying laptops', k === 'stock' ? 'primary' : 'outline', function () { setKind('stock'); }));
+    }
+    setKind('delivery');
+    show([back('home'), title, h('p', { class: 'sub' }, 'Check-in and check-out work from anywhere, at any time. Late and early do not count today; time short of your duty hours is cut, and extra time is not overtime.'),
+      canStock ? h('div', { class: 'card' }, [h('h2', {}, 'Why are you going out today?'), kindBtns]) : null,
+      locationRules(false), deliveryCard, stockCard,
       errBox, h('div', { class: 'btns' }, go)]);
     state.loading = false;
   };
@@ -171,13 +206,14 @@
       var d = t.delivery;
       if (!d) return false;
       if (!d.on) {
-        if (d.allowed) c.appendChild(h('div', { style: 'margin-top:10px' }, button('I am on delivery today', 'outline', function () { window.GJOpen('deliverystart'); })));
+        if (d.allowed) c.appendChild(h('div', { style: 'margin-top:10px' }, button('I am working outside the shop today', 'outline', function () { window.GJOpen('deliverystart'); })));
         return false;
       }
-      c.appendChild(h('div', { class: 'dlv-box' }, [h('div', { class: 'dlv-t' }, [I('pin', 16), ' On delivery today']), h('div', {}, d.place + (d.state ? ', ' + d.state : '')), h('div', { class: 'dlv-s' }, 'Check in from where you are. Location is required.')]));
+      var what = d.kind === 'stock' ? 'Buying laptops today' : 'On delivery today';
+      c.appendChild(h('div', { class: 'dlv-box' }, [h('div', { class: 'dlv-t' }, [I('pin', 16), ' ' + what]), h('div', {}, d.place + (d.state ? ', ' + d.state : '')), h('div', { class: 'dlv-s' }, 'Check in from where you are. Location is required.')]));
       c.appendChild(h('div', { class: 'row', style: 'gap:8px;margin-bottom:8px' }, [
         button('Change place', 'tiny', function () { window.GJOpen('deliverystart'); }),
-        A.confirmButton('Not on delivery', 'tiny', 'Tap again: not on delivery today', function () { return run(api('deliveryCancel'), 'Delivery taken back.').then(function () { A.VIEWS.home(); }); })]));
+        A.confirmButton('Not going out', 'tiny', 'Tap again: not going out today', function () { return run(api('deliveryCancel'), 'Taken back.').then(function () { A.VIEWS.home(); }); })]));
       return true; // on delivery: the check-in text and camera follow the delivery rules
     },
     /** After the check-in (not yet out): the tracker, "Reached a stop" and the own timeline. */
@@ -186,7 +222,7 @@
       if (!d || !d.on || !t.checkIn) return false;
       if (t.checkOut) { stop(); flush(); return true; } // the last points (before the check-out) go out too; the server takes them
       T.status = h('div', {}); paint(); start(); flush();
-      c.appendChild(h('div', { style: 'margin:8px 0' }, [h('div', { class: 'meta' }, 'On delivery: ' + d.place + (d.state ? ', ' + d.state : '') + '. Check out from anywhere when your day ends.'), T.status,
+      c.appendChild(h('div', { style: 'margin:8px 0' }, [h('div', { class: 'meta' }, (d.kind === 'stock' ? 'Buying laptops: ' : 'On delivery: ') + d.place + (d.state ? ', ' + d.state : '') + '. Check out from anywhere when your day ends.'), T.status,
         h('div', { style: 'margin-top:8px' }, button('My timeline', 'tiny', function () { window.GJOpen('deliverytl', JSON.stringify({ personId: state.me.id, date: A.todayStr() })); }))]));
       return true;
     },
@@ -250,14 +286,14 @@
       var day = h('input', { type: 'date', value: tl.date, max: A.todayStr() });
       var openIt = function () { window.GJOpen('deliverytl', JSON.stringify({ personId: who.value, date: day.value })); };
       who.addEventListener('change', openIt); day.addEventListener('change', openIt);
-      var top = [back(boss ? 'more' : 'home'), h('h1', {}, 'Delivery timeline'),
+      var top = [back(boss ? 'more' : 'home'), h('h1', {}, 'Outside-work timeline'),
         h('div', { class: 'card' }, [boss ? h('div', {}, [h('label', {}, 'Staff member'), who]) : null, h('label', {}, 'Day'), day,
-          tl.days && tl.days.length ? h('p', { class: 'muted' }, 'Delivery days: ' + tl.days.slice(0, 8).map(function (d) { return A.niceDate(d); }).join(', ')) : null])];
-      if (!tl.person) { show(top.concat([h('div', { class: 'card' }, h('p', { class: 'muted' }, 'Nobody can go on delivery yet. Switch it on under More › Who can go on delivery.'))])); return; }
-      if (!tl.onDelivery) { show(top.concat([h('div', { class: 'card' }, h('p', { class: 'muted' }, (tl.person ? tl.person.name : 'This person') + ' was not on delivery on ' + A.niceDate(tl.date) + '.'))])); return; }
+          tl.days && tl.days.length ? h('p', { class: 'muted' }, 'Days outside: ' + tl.days.slice(0, 8).map(function (d) { return A.niceDate(d); }).join(', ')) : null])];
+      if (!tl.person) { show(top.concat([h('div', { class: 'card' }, h('p', { class: 'muted' }, 'Nobody can work outside the shop yet. Switch it on under More › Who can work outside the shop.'))])); return; }
+      if (!tl.onDelivery) { show(top.concat([h('div', { class: 'card' }, h('p', { class: 'muted' }, (tl.person ? tl.person.name : 'This person') + ' was not outside the shop (delivery or buying laptops) on ' + A.niceDate(tl.date) + '.'))])); return; }
       var mapEl = h('div', { style: 'position:relative;z-index:0;height:320px;border-radius:12px;overflow:hidden;background:#e7ebf3' });
       var sum = h('div', { class: 'card' }, [
-        h('h2', {}, tl.person.name + ' · ' + (tl.place.place || tl.place.other) + ', ' + tl.place.state),
+        h('h2', {}, tl.person.name + ' · ' + (tl.place.kind === 'stock' ? 'Buying laptops · ' : 'Delivery · ') + (tl.place.place || tl.place.other) + (tl.place.state ? ', ' + tl.place.state : '')),
         tl.place.place && tl.place.other ? h('p', { class: 'muted' }, tl.place.other) : null,
         h('div', { class: 'tiles', style: 'grid-template-columns:repeat(2,1fr)' }, [
           h('div', { class: 'tile' }, [h('div', { class: 'v' }, tl.checkInAt ? hhmm(tl.checkInAt) : '–'), h('div', { class: 'k' }, 'Check-in')]),
@@ -291,7 +327,7 @@
   // ---------- Aakash / Varun: who can go on delivery ----------
   V.deliverystaff = function () {
     api('deliveryStaff').then(function (d) {
-      show([back(), h('h1', {}, 'Who can go on delivery'), h('p', { class: 'sub' }, 'Only the people switched on here see "I am on delivery today" in the app.'),
+      show([back(), h('h1', {}, 'Who can work outside the shop'), h('p', { class: 'sub' }, 'Delivery or buying laptops. Only the people switched on here see "I am working outside the shop today" in the app, and can check in and out from anywhere.'),
         h('div', { class: 'card' }, h('ul', { class: 'list' }, d.people.map(function (p) {
           return h('li', {}, h('div', { class: 'item' }, [h('div', { class: 'grow' }, [h('div', { class: 't' }, p.name), h('div', { class: 's' }, p.group)]),
             button(p.on ? 'On — switch off' : 'Off — switch on', p.on ? 'good' : 'outline', function () { return run(api('deliverySet', { personId: p.id, on: !p.on }), p.on ? 'Switched off.' : 'Switched on.').then(A.redraw(function () { state.loading = true; V.deliverystaff(); })); })]));

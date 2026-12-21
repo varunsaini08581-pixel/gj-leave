@@ -38,7 +38,7 @@
     if (p[2] === 'staff') db.insert('PayInfo', { personId: id, fixedSalary: 17000, targetAllowance: 2000, disciplineBonus: 500, dutyHours: 9 }); // sample figure from the handoff example
   });
   root.GJClash.DEFAULT_RULES.forEach(function (r) { db.insert('Rules', r); }); // as setupOrUpgrade seeds them
-  db.insert('Settings', { key: 'deliveryPeople', value: '["harsh"]', updatedAt: 0, updatedBy: 'demo' }); // demo: Harsh can go on delivery (17 Dec 2026)
+  db.insert('Settings', { key: 'deliveryPeople', value: '["harsh","raunak"]', updatedAt: 0, updatedBy: 'demo' }); // demo: Harsh (delivery, 17 Dec 2026) and Raunak (buying laptops, 21 Dec 2026) can work outside the shop
   root.GJMock = {
     data: data,
     handle: function (request) { return JSON.parse(JSON.stringify(root.GJApi.handle({ db: db, now: Date.now(), env: env }, request))); },

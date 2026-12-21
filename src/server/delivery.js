@@ -57,16 +57,20 @@
     return ctx.env.withLock(function () {
       a = a || {};
       if (actor.role !== 'staff') H.fail('FORBIDDEN', 'Only staff go on delivery in the app.');
-      if (!allowed(ctx, actor.id)) H.fail('FORBIDDEN', 'Delivery is not switched on for you. Ask Aakash.');
+      if (!allowed(ctx, actor.id)) H.fail('FORBIDDEN', 'Work outside the shop is not switched on for you. Ask Aakash.');
       var date = H.today(ctx);
       if (punch(ctx, actor.id, date, 'in')) H.fail('BLOCKED', 'You have already checked in today. Delivery is chosen before the check-in.');
+      // Owner 21 Dec 2026: the same day, for buying laptops (Raunak to Suman Computers, Nehru Place, anywhere in Delhi or elsewhere).
+      var kind = a.kind === 'stock' ? 'stock' : 'delivery';
       var state = cleanText(a.state, 60), place = cleanText(a.place, 80), other = cleanText(a.placeOther, 120);
-      if (!state) H.fail('BLOCKED', 'Choose the state.');
-      if (!place && !other) H.fail('BLOCKED', 'Choose the district or town, or write the place under "Other".');
+      if (kind === 'stock') {
+        if (!place && !other) H.fail('BLOCKED', 'Choose where you are going to buy laptops, or write the place under "Other".');
+      } else if (!state) H.fail('BLOCKED', 'Choose the state.');
+      if (kind !== 'stock' && !place && !other) H.fail('BLOCKED', 'Choose the district or town, or write the place under "Other".');
       if (place === 'Other' && !other) H.fail('BLOCKED', 'Write the place under "Other".');
       if (!hasLocation(a)) H.fail('LOCATION', 'Location is off or not allowed. Without location you cannot check in today, and a day with no check-in counts as leave without notice (absent).');
       var had = dayOf(ctx, actor.id, date);
-      var row = { state: state, place: place === 'Other' ? '' : place, placeOther: other, googleShare: !!a.googleShare, updatedAt: ctx.now };
+      var row = { state: state, place: place === 'Other' ? '' : place, placeOther: other, googleShare: !!a.googleShare, kind: kind, updatedAt: ctx.now };
       if (had) ctx.db.update('DeliveryDays', had.id, row);
       else {
         row.id = ctx.env.randomId(); row.personId = actor.id; row.date = date; row.startedAt = ctx.now; row.status = 'On';
@@ -74,8 +78,8 @@
       }
       var id = had ? had.id : row.id;
       addPoint(ctx, actor.id, date, id, { lat: a.lat, lng: a.lng, accuracy: a.accuracy, clientAt: a.clientAt }, 'start', '', '');
-      H.audit(ctx, actor.id, had ? 'delivery.place' : 'delivery.start', id, { state: state, place: row.place || other });
-      return { id: id, date: date, state: state, place: row.place, placeOther: other };
+      H.audit(ctx, actor.id, had ? 'delivery.place' : 'delivery.start', id, { kind: kind, state: state, place: row.place || other });
+      return { id: id, date: date, kind: kind, state: state, place: row.place, placeOther: other };
     });
   }
 
@@ -83,7 +87,7 @@
   function cancel(ctx, actor) {
     return ctx.env.withLock(function () {
       var date = H.today(ctx), d = dayOf(ctx, actor.id, date);
-      if (!d) H.fail('NOT_FOUND', 'You are not on delivery today.');
+      if (!d) H.fail('NOT_FOUND', 'You are not on delivery or a laptop-buying trip today.');
       if (punch(ctx, actor.id, date, 'in')) H.fail('BLOCKED', 'You have already checked in on delivery. Ask Aakash to change it.');
       ctx.db.update('DeliveryDays', d.id, { status: 'Cancelled', updatedAt: ctx.now });
       H.audit(ctx, actor.id, 'delivery.cancel', d.id, {});
@@ -120,7 +124,7 @@
     return ctx.env.withLock(function () {
       a = a || {};
       var date = H.today(ctx), d = dayOf(ctx, actor.id, date);
-      if (!d) H.fail('NOT_FOUND', 'You are not on delivery today.');
+      if (!d) H.fail('NOT_FOUND', 'You are not on delivery or a laptop-buying trip today.');
       var pin = punch(ctx, actor.id, date, 'in'), pout = punch(ctx, actor.id, date, 'out');
       if (!pin) H.fail('BLOCKED', 'Check in first.');
       var list = Array.isArray(a.points) ? a.points.slice(0, MAX_POINTS) : [];
@@ -197,7 +201,7 @@
     var gaps = out.filter(function (s) { return s.type === 'gap'; });
     return {
       person: { id: person.id, name: person.name }, date: date, onDelivery: true, days: days,
-      place: { state: d.state, place: d.place, other: d.placeOther }, googleShare: !!d.googleShare,
+      place: { state: d.state, place: d.place, other: d.placeOther, kind: d.kind === 'stock' ? 'stock' : 'delivery' }, googleShare: !!d.googleShare,
       checkInAt: pin ? pin.at : '', checkOutAt: pout ? pout.at : '', lastPointAt: lastT || '',
       points: raw.map(function (p) { return { t: p.t, lat: p.lat, lng: p.lng, acc: p.acc, kind: p.kind, flag: p.flag, photoId: p.photoId ? p.photoId : '', note: p.note }; }),
       segments: out, km: Math.round(km * 10) / 10,
@@ -233,7 +237,7 @@
     var can = actor.role === 'staff' && allowed(ctx, actor.id);
     if (!can && !d) return null;
     var lastPt = d ? ctx.db.rows('DeliveryPoints').filter(function (x) { return x.dayId === d.id; }).reduce(function (m, x) { return Math.max(m, x.at); }, 0) : 0;
-    return { allowed: can, on: !!d, id: d ? d.id : '', state: d ? d.state : '', place: d ? (d.place || d.placeOther) : '', lastPointAt: lastPt || '' };
+    return { allowed: can, on: !!d, id: d ? d.id : '', kind: d && d.kind === 'stock' ? 'stock' : 'delivery', state: d ? d.state : '', place: d ? (d.place || d.placeOther) : '', lastPointAt: lastPt || '' };
   }
 
   /** For the daily summary: who was on delivery and how the day went. */
@@ -241,7 +245,7 @@
     return ctx.db.rows('DeliveryDays').filter(function (d) { return d.date === date && d.status !== 'Cancelled'; }).map(function (d) {
       var who = H.find(ctx, 'People', d.personId), t = timeline(ctx, { role: 'owner', id: 'system' }, { personId: d.personId, date: date });
       var span = t.checkInAt ? timeOf(t.checkInAt) + '–' + (t.checkOutAt ? timeOf(t.checkOutAt) : 'no check-out') : 'no check-in';
-      return (who ? who.name : d.personId) + ' (' + (d.place || d.placeOther) + ', ' + d.state + '): ' + span + ', about ' + t.km + ' km' +
+      return (who ? who.name : d.personId) + (d.kind === 'stock' ? ' buying laptops' : '') + ' (' + (d.place || d.placeOther) + (d.state ? ', ' + d.state : '') + '): ' + span + ', about ' + t.km + ' km' +
         (t.gapMinutes ? ', no location for ' + t.gapMinutes + ' min' : '') + (t.flags ? ', ' + t.flags + ' doubtful point(s)' : '');
     });
   }

@@ -34,7 +34,7 @@ test('phone app at 320 / 390 px: location step, delivery tracker, timeline, sign
     assert.equal(r['sent-after-kept-draw'], 1, 'waiting points are sent, ' + say); assert.equal(r['sent-at-checkout'] >= 1, true, say); assert.equal(r['queue-left'], 0, say);
     assert.ok(r['timeline-other-day'] < 2000, 'another day: one server wait (1.2 s), not two, ' + say);
     assert.ok(r['timeline-again'] < 800, say); assert.equal(r['timeline-flushes'], 0, say); assert.equal(r['timeline-fresh'], true, say); assert.equal(r['timeline-updated'], true, say);
-    assert.equal(r['stays-off-other-tab'], true, say); assert.equal(r['error-shown'], true, say); assert.equal(r.switched, 0, say);
+    assert.equal(r['stays-off-other-tab'], true, say); assert.equal(r['error-shown'], true, say); assert.equal(r.switched, 1, 'Harsh switched off; Raunak (demo, 21 Dec 2026) stays on, ' + say);
   }
   assert.deepEqual(ui.camera, { inline: true, lat: 29.15 });
 });

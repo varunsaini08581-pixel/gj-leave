@@ -17,7 +17,7 @@
   var Push = (typeof require !== 'undefined') ? require('./push.js') : root.GJPush;
 
   var MIN_CLIENT_VERSION = 1; // version gate: an old cached app must update before it can do anything
-  var SERVER_VERSION = 14;    // goes up with every server release; the phone shows it under More
+  var SERVER_VERSION = 15;    // goes up with every server release; the phone shows it under More
   var Schema = (typeof require !== 'undefined') ? require('./schema.js') : root.GJSchema;
   var Leave = (typeof require !== 'undefined') ? require('../rules/leave.js') : root.GJLeave;
 

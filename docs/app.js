@@ -646,7 +646,7 @@
     else c.appendChild(h('div', { class: 'meta' }, earlyBy > 0 ? 'Duty ends at ' + dutyEnd + '. Check out with a selfie inside the shop when you leave.' : 'Check out with a selfie inside the shop, like the check-in.'));
     // Before duty end this ends the day and the missing time is counted: ask once more.
     var outBtn = earlyBy > 0
-      ? confirmButton('Check out', 'outline xl', deliveryDay ? 'Tap again to end your delivery day (time short of your duty hours is cut)' : 'Duty ends at ' + dutyEnd + '. Tap again to check out ' + (earlyBy >= 60 ? Math.floor(earlyBy / 60) + ' h ' + (earlyBy % 60) + ' min' : earlyBy + ' min') + ' early', doOut)
+      ? confirmButton('Check out', 'outline xl', deliveryDay ? 'Tap again to end your day outside the shop (time short of your duty hours is cut)' : 'Duty ends at ' + dutyEnd + '. Tap again to check out ' + (earlyBy >= 60 ? Math.floor(earlyBy / 60) + ' h ' + (earlyBy % 60) + ' min' : earlyBy + ' min') + ' early', doOut)
       : button('Check out', 'light xl', doOut);
     c.appendChild(outLoc);
     c.appendChild(outBtn);
