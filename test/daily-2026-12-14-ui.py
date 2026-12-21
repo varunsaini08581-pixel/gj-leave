@@ -24,13 +24,13 @@ async def one(p, port, width, who):
         shown = round(await page.evaluate('performance.now()') - t0)
         await page.wait_for_timeout(4000)
         log = await page.evaluate('window.__log')
-        res[rnd] = {'calls': [x['calls'] for x in log], 'previews': sum(1 for x in log if x['calls'] == ['previewLeave']), 'resultMs': shown}
+        res[rnd] = {'calls': [x['calls'] for x in log], 'previews': sum(x['calls'].count('previewLeave') for x in log), 'resultMs': shown}
     # Typing a reason still previews (once per change), and the result follows.
     await page.evaluate('window.__log=[]')
     await page.select_option('#app select', index=1); await page.fill('#app textarea', 'Family function'); await page.locator('#app textarea').blur()
     await page.wait_for_function("()=>/Will be|Goes to|Needs/.test(document.querySelector('#app').innerText)", timeout=15000)
     await page.wait_for_timeout(2500)
-    res['typedPreviews'] = sum(1 for x in await page.evaluate('window.__log') if x['calls'] == ['previewLeave'])
+    res['typedPreviews'] = sum(x['calls'].count('previewLeave') for x in await page.evaluate('window.__log'))
     res['sendEnabled'] = await page.evaluate("!Array.from(document.querySelectorAll('#app button')).find(b=>/Send request/.test(b.textContent)).disabled")
     # Bug 14 Dec: the Apply screen stayed on the kept copy (an untouched reason list counted as "typing", so the fresh
     # copy was dropped). A request entered elsewhere (here straight on the server) must show after one wait.

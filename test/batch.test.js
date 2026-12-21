@@ -93,3 +93,17 @@ test('batch refuses anything that is not a plain read; an error stays with its o
   assert.equal(w.sheet('ShortRequests').length, 0, 'nothing was written');
   assert.equal(w.call('2026-12-14', '10:30', 'batch', null, { calls: [{ action: 'today' }] }).code, 'AUTH');
 });
+
+test('22 Dec 2026: previewLeave in a batch answers exactly what the single call answers (server 17)', () => {
+  const w = world('2026-12-01');
+  const args = { kind: 'full', dates: ['2026-12-29'], reasonCode: 'Travel', reasonText: 'Jaipur', extremeEmergency: false };
+  const one = w.call('2026-12-21', '11:30', 'previewLeave', 'pooja', args);
+  const b = w.ok(w.call('2026-12-21', '11:30', 'batch', 'pooja', { calls: [{ action: 'myLeaves', args: {} }, { action: 'previewLeave', args }] }));
+  assert.equal(JSON.stringify(b[1]), JSON.stringify(one));
+  assert.equal(b[1].ok, true);
+  const bad = w.ok(w.call('2026-12-21', '11:30', 'batch', 'pooja', { calls: [{ action: 'previewLeave', args: { kind: 'full', dates: ['2026-12-29'], reasonCode: ['x'], reasonText: 'a' } }] }));
+  assert.equal(bad[0].code, 'BLOCKED');
+  const lv = w.ok(w.call('2026-12-21', '11:31', 'submitLeave', 'pooja', Object.assign({}, args, { extremeEmergency: true })));
+  const mine = w.ok(w.call('2026-12-21', '11:32', 'myLeaves', 'pooja', {})).find(x => x.id === lv.id);
+  assert.equal(mine.extremeEmergency, true, 'the applicant sees the mark (read-only field)');
+});

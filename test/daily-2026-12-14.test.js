@@ -9,7 +9,7 @@ for (const file of ['docs/app.js', 'docs/beta/app.js']) {
   const src = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   test(file + ': the kept-copy draw of Apply sends no preview; the fresh draw asks at once', () => {
     assert.ok(/keptDraw = !!\(state\.cachePass && state\.cachePass === state\.gen\)/.test(src));
-    assert.ok(/if \(keptDraw \|\| !document\.body\.contains\(result\)\) return;\s*var my = \+\+seq;\s*api\('previewLeave'/.test(src));
+    assert.ok(/if \(keptDraw \|\| !document\.body\.contains\(result\)\) return;\s*var asked = input\(\)[\s\S]{0,300}?var my = \+\+seq;[^\n]*\n\s*api\('previewLeave', asked\)/.test(src));
     assert.ok(/\}, now \? 0 : 350\);/.test(src) && /drawSeg\(true\);\s*api\('myRestrictions'\)/.test(src));
   });
   test(file + ': an untouched list is not "typing"', () => {
@@ -34,7 +34,8 @@ test('phone app at 320 / 390 px (1.6 s server): Apply = one batch + one preview;
     assert.deepEqual(r.errors, [], w + ' px: console errors');
     for (const k of ['first', 'again']) {
       assert.equal(r[k].previews, 1, w + ' ' + k + ': ' + JSON.stringify(r[k].calls));
-      assert.equal(r[k].calls.length, 2, w + ' ' + k + ': ' + JSON.stringify(r[k].calls));
+      // 22 Dec 2026 (server 17): the preview joins the batch, so Apply is ONE server request (an older server: two).
+      assert.equal(r[k].calls.length, 1, w + ' ' + k + ': ' + JSON.stringify(r[k].calls));
       assert.ok(r[k].resultMs < 1900, w + ' ' + k + ': result after ' + r[k].resultMs + ' ms');
     }
     assert.ok(r.typedPreviews >= 1 && r.sendEnabled, 'typing a reason still previews and allows sending');

@@ -18,7 +18,7 @@
   var Points = (typeof require !== 'undefined') ? require('./points.js') : root.GJPoints;
 
   var MIN_CLIENT_VERSION = 1; // version gate: an old cached app must update before it can do anything
-  var SERVER_VERSION = 16;    // goes up with every server release; the phone shows it under More
+  var SERVER_VERSION = 17;    // goes up with every server release; the phone shows it under More
   var Schema = (typeof require !== 'undefined') ? require('./schema.js') : root.GJSchema;
   var Leave = (typeof require !== 'undefined') ? require('../rules/leave.js') : root.GJLeave;
 
@@ -31,6 +31,7 @@
       v.reasonCode = r.reasonCode; v.reasonText = r.reasonText; v.submittedAt = r.submittedAt; v.route = r.route;
       v.approvals = r.approvals; v.decisionReason = r.decisionReason; v.enteredBy = r.enteredBy ? names[r.enteredBy] : '';
       v.history = r.history; v.run = r.run; v.noticeHours = r.noticeHours;
+      v.extremeEmergency = !!r.extremeEmergency; // read-only (22 Dec 2026): "Edit" keeps the request's own mark
       v.noticeException = r.noticeException || ''; v.exceptionNote = r.exceptionNote || ''; v.proofRuleHours = Leave.noticeRule(r.dates[0]).proofNoticeHours;
       if (r.route === 'special' && /^Special/.test(r.status)) v.waitingFor = [r.approvals.aakash === 'yes' ? '' : 'Aakash', r.approvals.varun === 'yes' ? '' : 'Varun'].filter(Boolean).join(' and ');
     }
@@ -366,7 +367,8 @@
   // Speed (12 Dec 2026): several reads in one request (one Apps Script start-up instead of 3 or 4, the Sheet read once).
   // Only reads; each answer is exactly what the single call would have answered.
   var BATCHABLE = { points: 1, pointItems: 1, me: 1, today: 1, notifications: 1, approvals: 1, myMonth: 1, myLeaves: 1, myRestrictions: 1, board: 1, todayAtGJ: 1, calendar: 1, monthReport: 1,
-    getSettings: 1, restrictions: 1, incidentItems: 1, disputes: 1, devices: 1, pending: 1, staffLeaves: 1, progress: 1, violations: 1, inShopNow: 1 };
+    getSettings: 1, restrictions: 1, incidentItems: 1, disputes: 1, devices: 1, pending: 1, staffLeaves: 1, progress: 1, violations: 1, inShopNow: 1,
+    previewLeave: 1 }; // 22 Dec 2026 (server 17): Apply asks for the result together with its lists (one start-up instead of two)
   function batch(ctx, actor, args, request) {
     var calls = Array.isArray(args.calls) ? args.calls.slice(0, 12) : [];
     return calls.map(function (c) {

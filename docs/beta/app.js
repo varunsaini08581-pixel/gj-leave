@@ -214,7 +214,10 @@
     getSettings: 1, restrictions: 1, incidentItems: 1, disputes: 1, devices: 1, pending: 1, staffLeaves: 1, progress: 1, violations: 1, inShopNow: 1 };
   var queue = [], queueTimer = null, batchOff = false;
   function post(body) {
-    if (batchOff || !BATCH[body.action]) return postNow(body);
+    // Speed (22 Dec 2026): from server 17 on, the leave result (previewLeave, a read) joins the same request as the lists
+    // of the Apply screen (one server wait instead of two side by side). An older server answers it alone, as before.
+    var joins = BATCH[body.action] || (body.action === 'previewLeave' && ((state.me && state.me.serverVersion) || 0) >= 17);
+    if (batchOff || !joins) return postNow(body);
     return new Promise(function (ok, fail) {
       queue.push({ body: body, ok: ok, fail: fail });
       if (!queueTimer) queueTimer = setTimeout(sendQueue, 0);
@@ -820,15 +823,33 @@
     function dates() { var out = []; for (var d = from.value; d && d <= (f.kind === 'half' ? from.value : to.value) && out.length < 62; d = addDays(d, 1)) out.push(d); return out; }
     function input() { return { editId: editId || undefined, kind: f.kind, dates: dates(), halfStart: f.kind === 'half' ? half.value : '', reasonCode: reason.value, reasonText: text.value, extremeEmergency: f.extremeEmergency }; }
     var timer, seq = 0, touched = false, keptDraw = !!(state.cachePass && state.cachePass === state.gen);
-    function preview(now) {
+    // Speed (22 Dec 2026): leaving the reason text (also by tapping "Send request") asked the server again for the very
+    // same request it had just checked: a wasted request beside the Send itself. Now the answer for the same request is
+    // drawn again (with the reason messages now shown). Every other change, and "Check again", still asks the server.
+    var lastKey = '', lastP = null;
+    function preview(now, reuse) {
       clearTimeout(timer);
       timer = setTimeout(function () {
         // Speed: the copy of this screen drawn from the kept data is replaced at once by the fresh one; its own
         // preview would be a wasted server request (its answer could only fill a screen that is gone).
         if (keptDraw || !document.body.contains(result)) return;
-        var my = ++seq;
-        api('previewLeave', input()).then(function (p) {
+        var asked = input(), key = JSON.stringify(asked);
+        if (reuse && key === lastKey) { if (lastP) paint(lastP); return; } // same request: its answer is shown again or is on its way
+        var my = ++seq; lastKey = key; lastP = null;
+        api('previewLeave', asked).then(function (p) {
           if (my !== seq) return;
+          lastP = p; paint(p);
+        }).catch(function (e) {
+          // Bug fix (17 Dec 2026): no connection left "Send request" grey with no word why, or the result of the dates chosen before.
+          if (my !== seq) return;
+          lastKey = ''; // not answered: the next look asks again
+          if (!e || e.code === 'AUTH' || e.code === 'UPDATE' || !document.body.contains(result)) return;
+          send.disabled = true;
+          result.replaceChildren(h('div', { class: 'warn' }, ['This request could not be checked. ' + (e.message || 'Check the connection.') + ' ', button('Check again', 'small', function () { preview(true); })]));
+        });
+      }, now ? 0 : 350); // the first preview of a fresh screen is asked at once (no typing to wait for)
+    }
+    function paint(p) {
           var map = { auto: ['green', 'Will be auto-approved', 'ok'], aakash: ['amber', 'Goes to Aakash', 'user'], special: ['violet', 'Needs Aakash + Varun', 'users'], varun: ['amber', 'Goes to Varun', 'user'], recorded: ['green', 'Will be recorded. No approval needed.', 'ok'], blocked: ['red', '', 'restrict'] };
           var m = map[p.decision];
           // A missing reason is not shown as an error before the person has reached the reason fields (same check, calmer screen).
@@ -846,13 +867,6 @@
             h('div', { class: 'bar' + (p.quota.total > 5 ? ' over' : '') }, h('span', { style: 'width:' + Math.min(100, p.quota.total / 5 * 100) + '%' }))]));
           result.replaceChildren.apply(result, kids);
           send.disabled = p.decision === 'blocked';
-        }).catch(function (e) {
-          // Bug fix (17 Dec 2026): no connection left "Send request" grey with no word why, or the result of the dates chosen before.
-          if (my !== seq || !e || e.code === 'AUTH' || e.code === 'UPDATE' || !document.body.contains(result)) return;
-          send.disabled = true;
-          result.replaceChildren(h('div', { class: 'warn' }, ['This request could not be checked. ' + (e.message || 'Check the connection.') + ' ', button('Check again', 'small', function () { preview(true); })]));
-        });
-      }, now ? 0 : 350); // the first preview of a fresh screen is asked at once (no typing to wait for)
     }
     function drawSeg(now) {
       seg.replaceChildren(h('button', { class: f.kind === 'full' ? 'on' : '', type: 'button', onclick: function () { f.kind = 'full'; drawSeg(true); } }, 'Full day(s)'),
@@ -865,7 +879,7 @@
     [to, half].forEach(function (el) { el.addEventListener('change', function () { preview(true); }); });
     reason.addEventListener('change', function () { touched = true; preview(true); });
     text.addEventListener('input', function () { preview(); });
-    text.addEventListener('blur', function () { touched = true; preview(true); });
+    text.addEventListener('blur', function () { touched = true; preview(true, true); });
     var title = h('h1', {}, 'Apply for leave'), editBar = h('div', {}), dayLabel = null;
     dayLabel = h('label', {}, 'First day');
     withIcon(send, 'home-early', 18);
@@ -886,7 +900,7 @@
           h('div', { class: 'muted' }, r.type + (r.decisionReason ? ' · ' + r.decisionReason : '') + (r.enteredBy ? ' · entered by ' + r.enteredBy : ''))]);
         if (r.status === 'Approved' || /^(Pending|Special)/.test(r.status)) {
           li.appendChild(h('div', { class: 'btns' }, [button('Edit', 'tiny', function () {
-            editId = r.id; f.kind = r.kind; from.value = r.dates[0]; to.value = r.dates[r.dates.length - 1]; half.value = r.halfStart || state.me.dutyStart;
+            editId = r.id; f.kind = r.kind; f.extremeEmergency = !!r.extremeEmergency; /* bug fix 22 Dec 2026: the request's own mark (older server: false) */ from.value = r.dates[0]; to.value = r.dates[r.dates.length - 1]; half.value = r.halfStart || state.me.dutyStart;
             reason.value = r.reasonCode; text.value = r.reasonText; send.textContent = 'Save changes'; drawSeg(true); window.scrollTo(0, 0);
             title.textContent = 'Change your request';
             editBar.replaceChildren(h('div', { class: 'warn', style: 'margin:0 0 12px' }, ['You are changing the request for ' + niceDates(r.dates) + '. Saving sends it for a decision again. ', button('Stop editing', 'small', function () { VIEWS.apply(); })]));
