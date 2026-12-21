@@ -557,3 +557,10 @@ Decisions he took (17 Dec, 00:30): Harsh chooses delivery himself in the morning
 - Test: test/stock-trip.test.js. UI check with screenshots (demo: Raunak switched on).
 - Not decided by the owner (my choice, easy to change): the same pay rule as delivery (short time cut, no overtime); one on/off list for both delivery and buying laptops; Suman Computers has no fixed map point (the timeline shows where he actually went).
 - 21 Dec 2026 13:35 IST: DEPLOYED. Web app version 16 = commit 629627f. setupOrUpgrade ran: "columns DeliveryDays: kind", schema 7. Settings deliveryPeople = ["harsh","raunak"] (Raunak switched on, directly in the Sheet). Live check: the app loads the new files, names list loads (12).
+
+## 21 Dec 2026 — GJ Points live (web app version 17, commit 33492e1, schema 8)
+- New Points tab (setupOrUpgrade: schemaVersion 7 -> 8). GJ Points ledger: 5 / 10 / 15 points in a month = 1st / 2nd / 3rd violation (rule points:N), staff only.
+- Aakash records manual items (note required, within 7 days); owner sees all, manager sees staff, staff see their own.
+- Nightly sync (jobEmails, after 23:00 IST): GJ Learn daily minimum (4 videos/day, 2 grace days/month), backlog deadline 24 Dec 2026, CallDesk counts (cap 3 points/day). Starts with 22 Dec 2026.
+- Aakash hand entries: check-in 1/month, check-out 2/month.
+- Sheet backup before deploy: 13ViRqsLMuWEo-MRbxO4bmPAdBH-aTRuH6r7Vqe7yh3s.
