@@ -556,3 +556,4 @@ Decisions he took (17 Dec, 00:30): Harsh chooses delivery himself in the morning
 - Raunak to be switched on (Settings deliveryPeople = ["harsh","raunak"]).
 - Test: test/stock-trip.test.js. UI check with screenshots (demo: Raunak switched on).
 - Not decided by the owner (my choice, easy to change): the same pay rule as delivery (short time cut, no overtime); one on/off list for both delivery and buying laptops; Suman Computers has no fixed map point (the timeline shows where he actually went).
+- 21 Dec 2026 13:35 IST: DEPLOYED. Web app version 16 = commit 629627f. setupOrUpgrade ran: "columns DeliveryDays: kind", schema 7. Settings deliveryPeople = ["harsh","raunak"] (Raunak switched on, directly in the Sheet). Live check: the app loads the new files, names list loads (12).
