@@ -28,7 +28,8 @@
 
   var RULE_LABELS = { 'not-informed-over-30': 'Not informed, more than 30 min', 'not-informed-beyond-passes': 'Not informed, after the 3 passes',
     'extra-2-hours-beyond-bank': 'Extra 2 hours beyond the bank', 'unannounced-leave': 'Unannounced leave', 'emergency-beyond-2': 'Emergency leave beyond 2 in the month',
-    'leave-in-restricted-period': 'Leave in a restricted period', 'absent-no-request': 'Absent with no request' };
+    'leave-in-restricted-period': 'Leave in a restricted period', 'absent-no-request': 'Absent with no request',
+    'points:5': 'GJ Points: 5 points this month', 'points:10': 'GJ Points: 10 points this month', 'points:15': 'GJ Points: 15 points this month' };
   function ruleLabel(rule) { return RULE_LABELS[rule] || String(rule).replace('manual:', 'Recorded by Aakash: '); }
   function fail(code, message) { var e = new Error(message); e.code = code; throw e; }
   /** A refusal whose side effects must still be saved (a wrong PIN is counted). */

@@ -35,7 +35,7 @@
     var triesOf = function (n) { return n.emailedAt <= -11 ? -10 - n.emailedAt : 0; };
     // Owner, 30 Nov 2026: Varun gets e-mails only for things he must act on, plus the daily summary.
     // These info-only alerts stay in the app for him (-3 = in-app only by choice); the daily summary already lists them.
-    var OWNER_APP_ONLY = { violation: 1, absent: 1, withdrawn: 1 };
+    var OWNER_APP_ONLY = { violation: 1, absent: 1, withdrawn: 1, learnmin: 1, points: 1 }; // points: GJ Points; learnmin: GJ Learn daily minimum (21 Dec 2026)
     var appOnly = [];
     ctx.db.rows('Notifications').forEach(function (n) {
       if (!(!n.emailedAt || n.emailedAt <= -11)) return;

@@ -32,7 +32,9 @@
     Settings: ['key', 'value', 'updatedAt', 'updatedBy'],
     // Owner 17 Dec 2026: delivery days and their location points (never changed or deleted).
     DeliveryDays: ['id', 'personId', 'date', 'state', 'place', 'placeOther', 'googleShare', 'startedAt', 'updatedAt', 'status', 'kind'],
-    DeliveryPoints: ['id', 'personId', 'date', 'dayId', 'kind', 'at', 'takenAt', 'clientAt', 'lat', 'lng', 'accuracy', 'photoId', 'note', 'flag']
+    DeliveryPoints: ['id', 'personId', 'date', 'dayId', 'kind', 'at', 'takenAt', 'clientAt', 'lat', 'lng', 'accuracy', 'photoId', 'note', 'flag'],
+    // Owner 21 Dec 2026: GJ Points (5 / 10 / 15 points in a month = one violation each). Never deleted; removed = status.
+    Points: ['id', 'personId', 'date', 'source', 'item', 'points', 'note', 'proof', 'createdBy', 'createdAt', 'status', 'removedBy', 'removedAt', 'removeNote']
   };
 
   var JSON_COLS = {
@@ -45,14 +47,14 @@
   var NUM_COLS = ['pinTries', 'pinLockedUntil', 'pinLockLevel', 'requestedAt', 'decidedAt', 'submittedAt', 'noticeHours', 'run', 'emergencyNo',
     'at', 'lat', 'lng', 'accuracy', 'distance', 'minutes', 'statedMinutes', 'createdAt', 'disputeAt', 'disputeDecidedAt',
     'lockedAt', 'readAt', 'emailedAt', 'updatedAt', 'minPresent', 'fixedSalary', 'targetAllowance', 'disciplineBonus', 'dutyHours',
-    'noticeAt', 'expectedMinutes', 'countInPeriod', 'grace', 'approvedAt', 'backAt', 'confirmedAt', 'correctedBackAt', 'remindedAt', 'startedAt', 'takenAt', 'clientAt'];
+    'noticeAt', 'expectedMinutes', 'countInPeriod', 'grace', 'approvedAt', 'backAt', 'confirmedAt', 'correctedBackAt', 'remindedAt', 'startedAt', 'takenAt', 'clientAt', 'points', 'removedAt'];
   var BOOL_COLS = ['noApproval', 'noClash', 'noQuota', 'dressExempt', 'active', 'on', 'extremeEmergency', 'penaltyEmergency',
     'restrictionViolation', 'informed', 'signedOut', 'googleShare'];
 
-  var SCHEMA_VERSION = 7; // 5: Restrictions.fromTime / toTime (owner, 30 Nov 2026); 6: DeliveryDays, DeliveryPoints (17 Dec 2026); 7: DeliveryDays.kind (laptop-buying trips, 21 Dec 2026)
+  var SCHEMA_VERSION = 8; // 8: Points (GJ Points, 21 Dec 2026); // 5: Restrictions.fromTime / toTime (owner, 30 Nov 2026); 6: DeliveryDays, DeliveryPoints (17 Dec 2026); 7: DeliveryDays.kind (laptop-buying trips, 21 Dec 2026)
   // Tabs added after the first version: an older Sheet may rightly not have them yet. Every other
   // missing tab on a Sheet that is in use means a tab was renamed or deleted by hand.
-  var TAB_SINCE = { Thumbs: 2, DeliveryDays: 6, DeliveryPoints: 6 };
+  var TAB_SINCE = { Thumbs: 2, DeliveryDays: 6, DeliveryPoints: 6, Points: 8 };
   // What an empty or unreadable JSON cell is read as (everything else: null).
   var JSON_DEFAULT = { dates: [], approvals: {}, history: [], members: [] };
 

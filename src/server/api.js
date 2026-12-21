@@ -15,9 +15,10 @@
   var Views = (typeof require !== 'undefined') ? require('./views.js') : root.GJViews;
   var Progress = (typeof require !== 'undefined') ? require('./progress.js') : root.GJProgressSrv;
   var Push = (typeof require !== 'undefined') ? require('./push.js') : root.GJPush;
+  var Points = (typeof require !== 'undefined') ? require('./points.js') : root.GJPoints;
 
   var MIN_CLIENT_VERSION = 1; // version gate: an old cached app must update before it can do anything
-  var SERVER_VERSION = 15;    // goes up with every server release; the phone shows it under More
+  var SERVER_VERSION = 16;    // goes up with every server release; the phone shows it under More
   var Schema = (typeof require !== 'undefined') ? require('./schema.js') : root.GJSchema;
   var Leave = (typeof require !== 'undefined') ? require('../rules/leave.js') : root.GJLeave;
 
@@ -215,6 +216,15 @@
     },
     // management
     recordIncident: function (ctx, actor, a) { return Admin.recordIncident(ctx, actor, a); },
+    // GJ Points (owner 21 Dec 2026)
+    pointItems: function (ctx, actor) {
+      if (actor.role === 'staff') throw err('FORBIDDEN', 'Only Aakash or Varun.');
+      return { items: Points.items().filter(function (i) { return i.source === 'manual'; }),
+        people: ctx.db.rows('People').filter(function (p) { return p.active !== false && p.role === 'staff'; }).map(function (p) { return { id: p.id, name: p.name }; }) };
+    },
+    points: function (ctx, actor, a) { return Points.list(ctx, actor, a && a.month); },
+    recordPoint: function (ctx, actor, a) { return Points.record(ctx, actor, a); },
+    removePoint: function (ctx, actor, a) { return Points.remove(ctx, actor, a.id, a.note); },
     incidentItems: function (ctx, actor) {
       if (actor.role === 'staff') throw err('FORBIDDEN', 'Only Aakash or Varun.');
       return { items: Admin.graceTable(ctx), people: ctx.db.rows('People').filter(function (p) { return p.active !== false && p.role === 'staff'; }).map(function (p) { return { id: p.id, name: p.name }; }) };
@@ -287,7 +297,7 @@
   function err(code, message) { var e = new Error(message); e.code = code; return e; }
 
   // Actions that only read. Everything else changes data and runs, from start to end, inside the server lock.
-  var READ_ONLY = { violations: 1, me: 1, previewLeave: 1, myLeaves: 1, pending: 1, effect: 1, photo: 1, myMonth: 1, today: 1, approvals: 1, incidentItems: 1,
+  var READ_ONLY = { points: 1, pointItems: 1, violations: 1, me: 1, previewLeave: 1, myLeaves: 1, pending: 1, effect: 1, photo: 1, myMonth: 1, today: 1, approvals: 1, incidentItems: 1,
     disputes: 1, staffLeaves: 1, getSettings: 1, restrictions: 1, board: 1, todayAtGJ: 1, inShopNow: 1, calendar: 1, myRestrictions: 1, monthReport: 1, devices: 1, notifications: 1, progress: 1,
     pushKey: 1, pushSubscribe: 1, pushUnsubscribe: 1, pushStatus: 1, pushFlush: 1, batch: 1, deliveryTimeline: 1, deliveryStaff: 1 };
   var JPEG = /^data:image\/jpeg;base64,[A-Za-z0-9+\/]+=*$/;
@@ -355,7 +365,7 @@
 
   // Speed (12 Dec 2026): several reads in one request (one Apps Script start-up instead of 3 or 4, the Sheet read once).
   // Only reads; each answer is exactly what the single call would have answered.
-  var BATCHABLE = { me: 1, today: 1, notifications: 1, approvals: 1, myMonth: 1, myLeaves: 1, myRestrictions: 1, board: 1, todayAtGJ: 1, calendar: 1, monthReport: 1,
+  var BATCHABLE = { points: 1, pointItems: 1, me: 1, today: 1, notifications: 1, approvals: 1, myMonth: 1, myLeaves: 1, myRestrictions: 1, board: 1, todayAtGJ: 1, calendar: 1, monthReport: 1,
     getSettings: 1, restrictions: 1, incidentItems: 1, disputes: 1, devices: 1, pending: 1, staffLeaves: 1, progress: 1, violations: 1, inShopNow: 1 };
   function batch(ctx, actor, args, request) {
     var calls = Array.isArray(args.calls) ? args.calls.slice(0, 12) : [];

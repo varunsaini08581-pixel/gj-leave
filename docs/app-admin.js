@@ -64,7 +64,9 @@
   window.GJMenu = function () {
     var role = state.me.role;
     // [label, screen, icon, owner-only]
-    var groups = [['Today', [['Today at GJ', 'gj', 'camera'], ['Notifications', 'notes', 'bell']]]];
+    var groups = [['Today', [['Today at GJ', 'gj', 'camera'], ['Notifications', 'notes', 'bell']].concat((state.me.serverVersion || 0) >= 16 ? [[role === 'staff' ? 'My GJ Points' : 'GJ Points this month', 'pointslist', 'report']] : [])]];
+    // GJ Points (owner 21 Dec 2026)
+    if (role !== 'staff' && (state.me.serverVersion || 0) >= 16) groups.push(['GJ Points', [['Record a point', 'recordpoint', 'incident']]]);
     if (role !== 'staff') groups = groups.concat([
       ['Attendance', [['Enter a check-in (phone or camera problem)', 'manualin', 'login'], ['Enter a forgotten check-out', 'manualout', 'logout'], ['Fix a check-in or check-out (taken by mistake)', 'fixpunch', 'fix'], ['Send staff home early', 'sendhome', 'home-early'], ['Record a violation / incident', 'incident', 'incident'], ['Violations: remove or put back', 'violations', 'violation', 1], ['Disputes', 'disputes', 'dispute', 1]]],
       ['Leave', [['Enter leave for a staff member', 'enter', 'enterleave'], ['Staff leaves: cancel or shorten', 'leaves', 'cancelleave'], ['Override the clash rule: leave', 'override', 'shield'], ['Override the clash rule: late / early', 'overrideshort', 'shield']]],
@@ -198,7 +200,7 @@
     run(api('incidentItems')).then(function (d) {
       var who = h('select', {}, d.people.map(function (p) { return h('option', { value: p.id }, p.name); })), date = h('input', { type: 'date', value: A.todayStr(), max: A.todayStr() }),
         time = h('input', { type: 'time' }), why = h('input', { placeholder: 'Why is it entered by hand?', maxlength: 120 }), out = h('div', {});
-      show([back(), h('h1', {}, 'Enter a forgotten check-out'), h('p', { class: 'sub' }, 'When someone left without checking out. It is labelled "entered by ' + state.me.name + '".' + (state.me.role === 'manager' ? ' You can do this once a month per person.' : '')),
+      show([back(), h('h1', {}, 'Enter a forgotten check-out'), h('p', { class: 'sub' }, 'When someone left without checking out. It is labelled "entered by ' + state.me.name + '".' + (state.me.role === 'manager' ? ' You can do this twice a month per person.' : '')),
         h('div', { class: 'card' }, [field('Staff member', who), field('Date', date), field('Time the person left', time), field('Reason', why), h('div', { class: 'btns' }, button('Save check-out', 'primary', function () {
           return run(api('manualCheckOut', { personId: who.value, date: date.value, time: time.value, reason: why.value })).then(function (r) { out.replaceChildren(h('div', { class: 'result green' }, 'Saved. ' + (r.earlyMinutes > 0 ? r.earlyMinutes + ' min before duty end.' : 'After duty end.'))); });
         })), out]),
@@ -255,6 +257,47 @@
             : button('Remove violation', 'good', function () { return run(api('removeViolation', { id: v.id, note: note.value }), 'Removed.').then(after(function () { V.violations(month); })); }))]));
       });
       if (!list.length) cards.push(h('div', { class: 'card' }, h('p', { class: 'muted' }, 'No violations in this month.')));
+      show(cards);
+    }).catch(function () {});
+  };
+
+  // ---------- GJ Points (owner 21 Dec 2026) ----------
+  V.recordpoint = function () {
+    run(api('pointItems')).then(function (d) {
+      var who = h('select', {}, d.people.map(function (p) { return h('option', { value: p.id }, p.name); }));
+      var item = h('select', {}, d.items.map(function (g) { return h('option', { value: g.key }, g.item + ' — ' + g.points + (g.points === 1 ? ' point' : ' points') + (g.grace ? ' (grace ' + g.grace + ' / month)' : '')); }));
+      var note = h('textarea', { placeholder: 'What happened: laptop, job, bill number, customer (required)', maxlength: 300 }), date = h('input', { type: 'date', value: A.todayStr(), max: A.todayStr() });
+      var out = h('div', {});
+      show([back(), h('h1', {}, 'Record a point'), h('p', { class: 'sub' }, 'Only with proof. 5 points in a month make one violation. Inside an item\'s grace it is only noted. The person is told at once and can ask you within 24 hours.'),
+        h('div', { class: 'card' }, [field('Staff member', who), field('Item', item), field('Date (last 7 days)', date), field('Note', note),
+          h('div', { class: 'btns' }, button('Record', 'primary', function () {
+            return run(api('recordPoint', { personId: who.value, item: item.value, note: note.value, date: date.value })).then(function (r) {
+              out.replaceChildren(h('div', { class: 'result ' + (r.status === 'grace' ? 'green' : 'red') }, r.status === 'grace' ? 'Noted inside the grace: 0 points. This month: ' + r.total + ' points.' : '+' + r.points + (r.points === 1 ? ' point' : ' points') + '. This month: ' + r.total + ' points.'));
+              note.value = '';
+            });
+          })), out])]);
+    }).catch(function () {});
+  };
+  V.pointslist = function (month) {
+    month = typeof month === 'string' ? month : A.todayStr().slice(0, 7);
+    run(api('points', { month: month })).then(function (d) {
+      var boss = state.me.role !== 'staff';
+      var prev = A.shiftMonth(month, -1), next = A.shiftMonth(month, 1);
+      var cards = [back(), h('h1', {}, boss ? 'GJ Points' : 'My GJ Points'), h('p', { class: 'sub' }, A.MON[+month.slice(5) - 1] + ' ' + month.slice(0, 4) + '. Each ' + d.step + ' points in a month make one violation (5, 10, 15). Points start at 0 every month.' + (boss ? '' : ' A point you think is wrong: tell Aakash within 24 hours.')),
+        h('div', { class: 'btns' }, [button('Previous month', 'small', function () { turn(V.pointslist, prev); }), next <= A.todayStr().slice(0, 7) ? button('Next month', 'small', function () { turn(V.pointslist, next); }) : null])];
+      if (d.people.length) cards.push(h('div', { class: 'card' }, h('ul', { class: 'list' }, d.people.map(function (t) {
+        return h('li', {}, h('div', { class: 'row' }, [h('strong', {}, boss ? t.name : 'This month'), h('span', { class: 'chip ' + (t.total >= 5 ? 'red' : t.total ? 'amber' : 'green') }, t.total + ' points' + (t.violations ? ' · ' + t.violations + ' violation' + (t.violations > 1 ? 's' : '') : ''))]));
+      }))));
+      d.rows.forEach(function (r) {
+        var removed = r.status === 'removed', note = boss && !removed ? h('input', { placeholder: 'Why is it removed? (required)', maxlength: 200 }) : null;
+        cards.push(h('div', { class: 'card' + (removed ? ' muted' : '') }, [h('div', { class: 'row' }, [h('strong', {}, (boss ? r.name + ' · ' : '') + A.niceDate(r.date)),
+            h('span', { class: 'chip ' + (removed ? 'blue' : r.status === 'grace' ? 'green' : 'red') }, removed ? 'Removed' : r.status === 'grace' ? 'Grace (0)' : '+' + r.points)]),
+          h('p', {}, r.item), r.note ? h('p', { class: 'muted' }, r.note) : null, removed && r.removeNote ? h('p', { class: 'muted' }, 'Removed: ' + r.removeNote) : null,
+          note, note ? h('div', { class: 'btns' }, A.confirmButton('Remove point', '', 'Tap again to remove this point', function () {
+            return run(api('removePoint', { id: r.id, note: note.value }), 'Removed.').then(after(function () { V.pointslist(month); }));
+          })) : null]));
+      });
+      if (!d.rows.length) cards.push(h('div', { class: 'card' }, h('p', { class: 'muted' }, 'No points in this month.')));
       show(cards);
     }).catch(function () {});
   };

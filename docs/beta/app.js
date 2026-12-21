@@ -910,7 +910,8 @@
 
   // ---------- my month ----------
   var RULE_TEXT = { 'not-informed-over-30': 'Not informed, more than 30 min', 'not-informed-beyond-passes': 'Not informed, after the 3 passes', 'extra-2-hours-beyond-bank': 'Extra 2 hours beyond the bank',
-    'unannounced-leave': 'Unannounced leave', 'emergency-beyond-2': 'Emergency leave beyond 2 in the month', 'leave-in-restricted-period': 'Leave in a restricted period', 'absent-no-request': 'Absent with no request' };
+    'unannounced-leave': 'Unannounced leave', 'emergency-beyond-2': 'Emergency leave beyond 2 in the month', 'leave-in-restricted-period': 'Leave in a restricted period', 'absent-no-request': 'Absent with no request',
+    'points:5': 'GJ Points: 5 points this month', 'points:10': 'GJ Points: 10 points this month', 'points:15': 'GJ Points: 15 points this month' };
   function shiftMonth(m, by) { var y = +m.slice(0, 4), mo = +m.slice(5) + by; if (mo < 1) { mo = 12; y -= 1; } if (mo > 12) { mo = 1; y += 1; } return y + '-' + pad(mo); }
   VIEWS.month = function (arg) {
     // arg: nothing (own page, this month) or { personId, month, back } from a report or an approval card.

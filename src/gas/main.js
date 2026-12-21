@@ -220,9 +220,56 @@ function gjJob_(name) {
 }
 function jobEmails() {
   var r = gjJob_('emails');
+  try { gjLearnSync_(); } catch (e) { console.warn('GJ Learn sync: ' + (e && e.message)); } // owner 21 Dec 2026: daily learning minimum
   try { GJPush.flush(gjCtx_()); } catch (e) { console.warn('GJ Leave push: ' + (e && e.message)); } // phone notifications the app did not send yet (also those of the timed jobs)
   return r;
 }
+// ---------- GJ Learn: daily learning minimum (owner 21 Dec 2026) ----------
+// Every night from 23:00 IST, GJ Leave tells GJ Learn who checked in today. GJ Learn then judges the day
+// (4 new videos done on a duty day, extra videos count for the later days of the same week) and records a
+// violation for staff who fell short. Each person gets an alert here; the manager's result goes only to the owner.
+var GJ_LEARN_RPC = 'https://xkoktzterfujtcvtptto.supabase.co/rest/v1/rpc/';
+var GJ_LEARN_PUBLIC_KEY = 'sb_publishable_BSmr0e554MK4l3fK9b4Brg_VNnLy4ko'; // publishable (public) key; the pairing key below is the secret
+function gjLearnCall_(fn, body) {
+  var res = UrlFetchApp.fetch(GJ_LEARN_RPC + fn, {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { apikey: GJ_LEARN_PUBLIC_KEY }, payload: JSON.stringify(body)
+  });
+  if (res.getResponseCode() !== 200) throw new Error(fn + ' HTTP ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 200));
+  return JSON.parse(res.getContentText());
+}
+/** The pairing key lives only in this project's Script Properties; GJ Learn keeps its hash and accepts the first key only. */
+function gjLearnKey_() {
+  var props = PropertiesService.getScriptProperties(), key = props.getProperty('learn.key');
+  if (key) return key;
+  key = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  if (gjLearnCall_('learn_duty_register', { p_key: key }) !== true) throw new Error('GJ Learn already has a pairing key - ask Claude to reset it');
+  props.setProperty('learn.key', key);
+  return key;
+}
+function gjLearnSync_() {
+  var tz = 'Asia/Kolkata', now = new Date(), hm = Utilities.formatDate(now, tz, 'HH:mm');
+  var today = Utilities.formatDate(now, tz, 'yyyy-MM-dd'), yday = Utilities.formatDate(new Date(now.getTime() - 86400000), tz, 'yyyy-MM-dd');
+  var props = PropertiesService.getScriptProperties(), done = props.getProperty('learn.done') || '';
+  var day = hm >= '23:00' ? today : yday; // a night that was missed is sent the next day
+  if (done >= day || day < '2026-12-22') return;
+  var key = gjLearnKey_();
+  var ctx0 = gjCtx_(), people0 = ctx0.db.rows('People'), byId = {};
+  people0.forEach(function (p) { byId[p.id] = p; });
+  var inIds = {};
+  ctx0.db.rows('Punches').forEach(function (x) { if (x.date === day && x.kind === 'in') inIds[x.personId] = 1; });
+  var phones = Object.keys(inIds).map(function (id) { return byId[id] && String(byId[id].phone || ''); }).filter(function (m) { return /^[6-9][0-9]{9}$/.test(m); });
+  var learn = gjLearnCall_('learn_duty_post', { p_key: key, p_day: day, p_mobiles: phones });
+  var calls = gjLearnCall_('calldesk_day_counts', { p_key: key, p_day: day });
+  var ctx = gjCtx_();
+  ctx.env.withLock(function () {
+    if (ctx.db.reset) ctx.db.reset();
+    GJPoints.fromSync(ctx, day, learn, calls);
+  });
+  ctx.db.flush();
+  props.setProperty('learn.done', day);
+}
+
 /** Run once from the editor after the notifications update: Google asks the owner to allow "connect to an external service" (the push services). */
 function authorizePush() { UrlFetchApp.getRequest('https://fcm.googleapis.com/'); return 'Notifications are allowed.'; }
 function jobHourly() { return gjJob_('hourly'); }

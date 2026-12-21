@@ -69,7 +69,7 @@ function world(startDate) {
 
 
 
-test('Aakash: one hand-entered check-in and one hand-entered check-out per person per month; Varun is not limited', () => {
+test('Aakash: one hand-entered check-in and two hand-entered check-outs per person per month; Varun is not limited', () => {
   const w = world('2026-11-25');
   const inn = (who, by, date, time) => w.call(date, '20:00', 'manualCheckIn', by, { personId: who, date, time, reason: 'Phone dead' });
   const out = (who, by, date, time) => w.call(date, '21:00', 'manualCheckOut', by, { personId: who, date, time, reason: 'Forgot' });
@@ -78,10 +78,13 @@ test('Aakash: one hand-entered check-in and one hand-entered check-out per perso
   assert.equal(again.code, 'BLOCKED'); assert.match(again.message, /once a month per person/); assert.match(again.message, /01-12/);
   w.ok(inn('vikas', 'aakash', '2026-12-02', '11:00'));          // another person: fine
   w.ok(inn('neha', 'varun', '2026-12-02', '09:30'));            // Varun: not limited
-  // check-out: its own once a month
+  // check-out: its own limit, twice a month (owner 21 Dec 2026)
   w.ok(out('neha', 'aakash', '2026-12-01', '18:30'));
-  assert.equal(out('neha', 'aakash', '2026-12-02', '18:30').code, 'BLOCKED');
-  w.ok(out('neha', 'varun', '2026-12-02', '18:30'));
+  w.ok(out('neha', 'aakash', '2026-12-02', '18:30'));
+  w.ok(inn('neha', 'varun', '2026-12-03', '09:30'));
+  const third = out('neha', 'aakash', '2026-12-03', '18:30');
+  assert.equal(third.code, 'BLOCKED'); assert.match(third.message, /twice a month per person/);
+  w.ok(out('neha', 'varun', '2026-12-03', '18:30'));
   // a new month: allowed again
   w.ok(inn('neha', 'aakash', '2027-01-04', '09:30'));
   w.ok(out('neha', 'aakash', '2027-01-04', '18:30'));
