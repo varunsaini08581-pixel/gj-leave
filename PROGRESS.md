@@ -581,3 +581,4 @@ Decisions he took (17 Dec, 00:30): Harsh chooses delivery himself in the morning
 - New items, 1 point each: calldesk-followups (followup_late > 3), calldesk-hold (hold_expiry_late + hold_not_called > 0), calldesk-low-score (low_score > 3), calldesk-idle (idle_gap > 0). Order after the old ones; the 3-points-a-day CallDesk cap is unchanged. hard_fail stays 2 points (CallDesk now sends it only after owner/manager confirm, on the confirm date). Name match: lowercase name, as before.
 - usps_low and no_next_step also come from the RPC; not mapped (owner did not ask).
 - Test: test/points.test.js 'CallDesk new checks'.
+- 22 Dec 2026 ~14:50 IST: DEPLOYED. Web app version 18 = commit 457ff2c (CallDesk 4 new checks + the 22 Dec daily-run fixes, server 17). Schema unchanged (8), no setupOrUpgrade needed. Full suite 582/582 pass. Live check: app loads, names list loads (12). The nightly sync (from 23:00) uses the new mapping from tonight.
