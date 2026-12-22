@@ -150,3 +150,31 @@ test('nightly sync: learning grace 2 days, backlog deadline, CallDesk day cap, s
   // pooja: 2 (learning) + 3 (backlog) + 3 (calldesk) = 8 points -> one violation
   assert.equal(w.live('pooja').filter(v => v.source === 'points').length, 1);
 });
+
+test('CallDesk new checks (owner 22 Dec 2026): follow-ups, hold, low AI score, idle gap; 1 point each; still 3 a day at most', () => {
+  const w = world('2026-12-01');
+  const D = '2026-12-23';
+  w.sync(D, '23:05', D, [], [
+    // exactly at the limits: nothing
+    { name: 'Neha', role: 'telecaller', counts: { followup_late: 3, low_score: 3, hold_expiry_late: 0, hold_not_called: 0, idle_gap: 0 } },
+    // over the limits: 4 checks, but at most 3 points
+    { name: 'Pooja', role: 'telecaller', counts: { followup_late: 4, hold_not_called: 1, low_score: 6, idle_gap: 2 } },
+    // hold: the two keys add up; low score alone
+    { name: 'Harsh', role: 'repair', counts: { hold_expiry_late: 1, low_score: 4 } },
+    { name: 'Vikas', role: 'repair', counts: { idle_gap: 1 } }]);
+  const of = (id) => w.sheet('Points').filter(r => r.personId === id && r.source === 'calldesk' && r.date === D);
+  assert.deepEqual(of('neha'), []);
+  assert.deepEqual(of('pooja').map(r => r.item), ['calldesk-followups', 'calldesk-hold', 'calldesk-low-score']);
+  assert.equal(of('pooja').reduce((a, r) => a + Number(r.points), 0), 3);
+  assert.deepEqual(of('harsh').map(r => [r.item, Number(r.points)]), [['calldesk-hold', 1], ['calldesk-low-score', 1]]);
+  assert.deepEqual(of('vikas').map(r => r.item), ['calldesk-idle']);
+  assert.ok(/1 customer\(s\) on hold not called in time/.test(of('harsh')[0].note));
+  // hard_fail (confirmed wrong information) keeps 2 points and comes first under the cap
+  w.sync('2026-12-24', '23:05', '2026-12-24', [], [{ name: 'Pooja', role: 'telecaller', counts: { hard_fail: 1, followup_late: 9, low_score: 9 } }]);
+  const p24 = w.sheet('Points').filter(r => r.personId === 'pooja' && r.source === 'calldesk' && r.date === '2026-12-24');
+  assert.deepEqual(p24.map(r => [r.item, Number(r.points)]), [['calldesk-wrong-info', 2], ['calldesk-followups', 1]]);
+  // the same night again adds nothing
+  const n = w.sheet('Points').length;
+  w.sync(D, '23:30', D, [], [{ name: 'Pooja', role: 'telecaller', counts: { followup_late: 4, hold_not_called: 1, low_score: 6, idle_gap: 2 } }]);
+  assert.equal(w.sheet('Points').length, n);
+});

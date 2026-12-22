@@ -575,3 +575,9 @@ Decisions he took (17 Dec, 00:30): Harsh chooses delivery himself in the morning
 - Needs Chrome on his laptop: paste apps-script/Code.js, save, Deploy > new version (no setupOrUpgrade, schema unchanged).
 - Live check: commit 0355c1f on GitHub Pages, names list loads (12), new app.js served, 0 console errors. Backup gj-leave-src-2026-12-22-daily.zip could NOT be uploaded to Drive (upload by reference refused); the commit is on GitHub main.
 - Next ideas: deploy the server (myLeaves mark + previewLeave in batch); "Cancel this request" is followed by two waits (cancel, then list + result) — a write answer carrying the fresh list would need a server change (propose).
+
+## 22 Dec 2026 14:05 IST — owner: four more CallDesk checks in GJ Points
+- RPC check first (calldeskPeek, read-only, run from the editor, 22 Dec ~14:15): Ashu {low_score 6, card_missing 8, rang_not_picked 7, usps_low 22, no_next_step 15}, Harsh {low_score 6} (name now just "Harsh"), Pooja {low_score 3, card_missing 27, rang_not_picked 1, usps_low 30, no_next_step 17}. Keys with 0 are not sent; followup_late / hold_* / idle_gap not above 0 yet today.
+- New items, 1 point each: calldesk-followups (followup_late > 3), calldesk-hold (hold_expiry_late + hold_not_called > 0), calldesk-low-score (low_score > 3), calldesk-idle (idle_gap > 0). Order after the old ones; the 3-points-a-day CallDesk cap is unchanged. hard_fail stays 2 points (CallDesk now sends it only after owner/manager confirm, on the confirm date). Name match: lowercase name, as before.
+- usps_low and no_next_step also come from the RPC; not mapped (owner did not ask).
+- Test: test/points.test.js 'CallDesk new checks'.

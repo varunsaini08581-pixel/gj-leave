@@ -4518,6 +4518,11 @@
     { key: 'calldesk-rang', item: 'CallDesk: more than 3 calls rang and not picked in a day', points: 1, grace: 0, source: 'calldesk' },
     { key: 'calldesk-report', item: 'CallDesk: daily report not sent', points: 1, grace: 0, source: 'calldesk' },
     { key: 'calldesk-wrong-info', item: 'CallDesk: wrong information given to a customer', points: 2, grace: 0, source: 'calldesk' },
+    // Owner 22 Dec 2026: four more CallDesk checks, 1 point each (still at most 3 CallDesk points in a day).
+    { key: 'calldesk-followups', item: 'CallDesk: more than 3 follow-ups late in a day', points: 1, grace: 0, source: 'calldesk' },
+    { key: 'calldesk-hold', item: 'CallDesk: customer on hold not called before the hold ended', points: 1, grace: 0, source: 'calldesk' },
+    { key: 'calldesk-low-score', item: 'CallDesk: more than 3 calls with a low AI score in a day', points: 1, grace: 0, source: 'calldesk' },
+    { key: 'calldesk-idle', item: 'CallDesk: long gap in the shift with no work', points: 1, grace: 0, source: 'calldesk' },
     { key: 'repair-delivery-app', item: 'Repair job delivered without the app entry', points: 1, grace: 0, source: 'manual' },
     { key: 'sale-late', item: 'Sale not entered the same day / entered by Aakash', points: 1, grace: 2, source: 'manual' },
     { key: 'entry-by-aakash', item: 'Other app entry Aakash had to make (handover, scan, return)', points: 1, grace: 2, source: 'manual' },
@@ -4696,12 +4701,16 @@
       if (!p || p.role !== 'staff') { if (c.role !== 'owner' && c.role !== 'manager') out.unmatched.push(c.name); return; }
       var n = c.counts || {}, get = function (k) { return Number(n[k]) || 0; };
       var list = [];
-      if (get('hard_fail') > 0) list.push(['calldesk-wrong-info', get('hard_fail') + ' time(s)']);
+      if (get('hard_fail') > 0) list.push(['calldesk-wrong-info', get('hard_fail') + ' time(s)']); // CallDesk sends it only once the owner / manager confirmed it, on the confirm date
       if (get('daily_report_missing') > 0) list.push(['calldesk-report', 'no daily report']);
       if (get('missed_pct') > 0) list.push(['calldesk-missed', 'missed calls above 10%']);
       if (get('card_missing') > 3) list.push(['calldesk-cards', get('card_missing') + ' call cards late']);
       if (get('callback_late') + get('promised_callback_late') > 3) list.push(['calldesk-callbacks', (get('callback_late') + get('promised_callback_late')) + ' callbacks late']);
       if (get('rang_not_picked') > 3) list.push(['calldesk-rang', get('rang_not_picked') + ' calls rang, not picked']);
+      if (get('followup_late') > 3) list.push(['calldesk-followups', get('followup_late') + ' follow-ups late']);
+      if (get('hold_expiry_late') + get('hold_not_called') > 0) list.push(['calldesk-hold', (get('hold_expiry_late') + get('hold_not_called')) + ' customer(s) on hold not called in time']);
+      if (get('low_score') > 3) list.push(['calldesk-low-score', get('low_score') + ' calls with a low AI score']);
+      if (get('idle_gap') > 0) list.push(['calldesk-idle', get('idle_gap') + ' long gap(s) with no work']);
       var used = 0;
       list.forEach(function (x) {
         var pts = item(x[0]).points;
