@@ -5655,6 +5655,13 @@ function gjLearnSync_() {
   props.setProperty('learn.done', day);
 }
 
+/** Read-only check from the editor: what GJ CallDesk's calldesk_day_counts gives for a day (default today, IST). Changes nothing. */
+function calldeskPeek(day) {
+  day = typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
+  var rows = gjLearnCall_('calldesk_day_counts', { p_key: gjLearnKey_(), p_day: day });
+  Logger.log(day + ': ' + JSON.stringify(rows));
+  return rows;
+}
 /** Run once from the editor after the notifications update: Google asks the owner to allow "connect to an external service" (the push services). */
 function authorizePush() { UrlFetchApp.getRequest('https://fcm.googleapis.com/'); return 'Notifications are allowed.'; }
 function jobHourly() { return gjJob_('hourly'); }
