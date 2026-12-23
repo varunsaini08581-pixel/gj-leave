@@ -223,7 +223,7 @@
       list.forEach(function (x) {
         var pts = item(x[0]).points;
         if (used + pts > CALLDESK_CAP) return; // at most 3 CallDesk points in a day
-        var r = add(ctx, { personId: p.id, key: x[0], date: day, ref: 'cd:' + day + ':' + x[0] + (x[2] || ''), note: x[1] + ' on ' + day });
+        var r = add(ctx, { personId: p.id, key: x[0], date: day, ref: 'cd2:' + day + ':' + x[0] + (x[2] || '') /* cd2: CallDesk rules of 24 Dec 2026 (the cd: points before were all removed) */, note: x[1] + ' on ' + day });
         used += r.repeated ? (r.status === 'removed' ? 0 : Number(r.points) || 0) : r.points; // a removed point does not use the day's 3
         out.calldesk++;
       });

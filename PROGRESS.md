@@ -596,3 +596,5 @@ Decisions he took (17 Dec, 00:30): Harsh chooses delivery himself in the morning
 - Cap fix: a removed CallDesk point no longer uses the day's 3.
 - One-off editor function calldeskReset(): removes every live CallDesk point (GJPoints.removeAllCallDesk with the owner as actor; staff are told; the month's points violations follow), then reads CallDesk again for 22 and 23 Dec with the new rules. Guarded by Script Property calldesk.reset.2026-12-24 so it runs once.
 - Tests: test/points.test.js (CallDesk checks 22+24 Dec; reset once).
+- 24 Dec 01:56 IST: v19 deployed (544efc0) and calldeskReset run: 14 CallDesk points removed. CallDesk now sends (recomputed with its new rules): 22 Dec nothing; 23 Dec Ashu daily_report_missing 1. That one was not re-added because its old ref (cd:2026-12-23:calldesk-report) existed (removed).
+- Fix: CallDesk refs are now 'cd2:' (new-rules era), plus one-off calldeskResync() (guarded) to read 22 + 23 Dec again. Expected result: only Ashu, 23 Dec, daily report not sent, 1 point.

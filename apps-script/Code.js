@@ -4718,7 +4718,7 @@
       list.forEach(function (x) {
         var pts = item(x[0]).points;
         if (used + pts > CALLDESK_CAP) return; // at most 3 CallDesk points in a day
-        var r = add(ctx, { personId: p.id, key: x[0], date: day, ref: 'cd:' + day + ':' + x[0] + (x[2] || ''), note: x[1] + ' on ' + day });
+        var r = add(ctx, { personId: p.id, key: x[0], date: day, ref: 'cd2:' + day + ':' + x[0] + (x[2] || '') /* cd2: CallDesk rules of 24 Dec 2026 (the cd: points before were all removed) */, note: x[1] + ' on ' + day });
         used += r.repeated ? (r.status === 'removed' ? 0 : Number(r.points) || 0) : r.points; // a removed point does not use the day's 3
         out.calldesk++;
       });
@@ -5698,6 +5698,22 @@ function calldeskReset() {
   Logger.log(JSON.stringify(out));
   var left = gjCtx_().db.rows('Points').filter(function (r) { return r.source === 'calldesk' && r.status !== 'removed'; });
   Logger.log('CallDesk points now: ' + JSON.stringify(left.map(function (r) { return [r.personId, r.date, r.item, r.points, r.note]; })));
+}
+/** Run ONCE from the editor after calldeskReset (owner, 24 Dec 2026): reads CallDesk for 22 and 23 Dec again with the new rules. */
+function calldeskResync() {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('calldesk.resync.2026-12-24')) { Logger.log('Already done.'); return; }
+  var key = gjLearnKey_(), days = ['2026-12-22', '2026-12-23'], calls = {}, out = {};
+  days.forEach(function (d) { calls[d] = gjLearnCall_('calldesk_day_counts', { p_key: key, p_day: d }); Logger.log(d + ': ' + JSON.stringify(calls[d])); });
+  var ctx = gjCtx_();
+  ctx.env.withLock(function () {
+    if (ctx.db.reset) ctx.db.reset();
+    days.forEach(function (d) { out[d] = GJPoints.fromSync(ctx, d, [], calls[d]).calldesk; });
+  });
+  ctx.db.flush();
+  props.setProperty('calldesk.resync.2026-12-24', String(Date.now()));
+  var left = gjCtx_().db.rows('Points').filter(function (r) { return r.source === 'calldesk' && r.status !== 'removed'; });
+  Logger.log(JSON.stringify(out) + ' CallDesk points now: ' + JSON.stringify(left.map(function (r) { return [r.personId, r.date, r.item, r.points, r.note]; })));
 }
 /** Read-only check from the editor: what GJ CallDesk's calldesk_day_counts gives for a day (default today, IST). Changes nothing. */
 function calldeskPeek(day) {

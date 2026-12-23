@@ -184,7 +184,7 @@ test('CallDesk checks (owner 22 + 24 Dec 2026): follow-ups, hold, idle gap; rang
   assert.equal(w.sheet('Points').length, n);
 });
 
-test('owner 24 Dec 2026: all CallDesk points removed once; CallDesk read again with the new rules gives only the new low-score entry', () => {
+test('owner 24 Dec 2026: all CallDesk points removed once; CallDesk read again with the new rules gives what CallDesk sends now, once', () => {
   const w = world('2026-12-01');
   const D = '2026-12-22';
   w.sync(D, '23:05', D, [], [
@@ -192,6 +192,8 @@ test('owner 24 Dec 2026: all CallDesk points removed once; CallDesk read again w
     { name: 'Pooja', role: 'telecaller', counts: { daily_report_missing: 1, missed_pct: 1, card_missing: 62 } }]);
   const live = () => w.sheet('Points').filter(r => r.source === 'calldesk' && r.status !== 'removed');
   assert.equal(live().length, 6);
+  // these were written before 24 Dec with the old 'cd:' refs
+  const c0 = w.ctx(D, '23:40'); c0.db.rows('Points').forEach(r => c0.db.update('Points', r.id, { proof: String(r.proof).replace(/^cd2:/, 'cd:') })); c0.db.flush && c0.db.flush();
   const learnBefore = w.sheet('Points').filter(r => r.source !== 'calldesk').length;
   const ctx = w.ctx(D, '23:50');
   const owner = ctx.db.rows('People').find(p => p.role === 'owner');
@@ -199,12 +201,16 @@ test('owner 24 Dec 2026: all CallDesk points removed once; CallDesk read again w
   ctx.db.flush && ctx.db.flush();
   assert.equal(live().length, 0);
   assert.ok(w.sheet('Notifications').some(n => n.to === 'pooja' && n.title === 'GJ Points removed' && /CallDesk rules changed/.test(n.body)));
-  // CallDesk again for the same day, new rules: the old items stay removed, the owner-counted low score comes in
+  // CallDesk again for the same day, new rules (cd2 refs): what CallDesk sends now comes in once
   const ctx2 = w.ctx(D, '23:55');
   Points.fromSync(ctx2, D, [], [
-    { name: 'Neha', role: 'telecaller', counts: { daily_report_missing: 1, missed_pct: 1, card_missing: 38, low_score: 1 } },
-    { name: 'Pooja', role: 'telecaller', counts: { daily_report_missing: 1, missed_pct: 1, card_missing: 62 } }]);
+    { name: 'Neha', role: 'telecaller', counts: { daily_report_missing: 1 } }]);
   ctx2.db.flush && ctx2.db.flush();
-  assert.deepEqual(live().map(r => [r.personId, r.item, Number(r.points)]), [['neha', 'calldesk-low-score', 1]]);
+  assert.deepEqual(live().map(r => [r.personId, r.item, Number(r.points)]), [['neha', 'calldesk-report', 1]]);
+  const n = w.sheet('Points').length;
+  const ctx3 = w.ctx(D, '23:58');
+  Points.fromSync(ctx3, D, [], [{ name: 'Neha', role: 'telecaller', counts: { daily_report_missing: 1 } }]);
+  ctx3.db.flush && ctx3.db.flush();
+  assert.equal(w.sheet('Points').length, n);
   assert.equal(w.sheet('Points').filter(r => r.source !== 'calldesk').length, learnBefore);
 });

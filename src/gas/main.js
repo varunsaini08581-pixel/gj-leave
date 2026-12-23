@@ -293,6 +293,22 @@ function calldeskReset() {
   var left = gjCtx_().db.rows('Points').filter(function (r) { return r.source === 'calldesk' && r.status !== 'removed'; });
   Logger.log('CallDesk points now: ' + JSON.stringify(left.map(function (r) { return [r.personId, r.date, r.item, r.points, r.note]; })));
 }
+/** Run ONCE from the editor after calldeskReset (owner, 24 Dec 2026): reads CallDesk for 22 and 23 Dec again with the new rules. */
+function calldeskResync() {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('calldesk.resync.2026-12-24')) { Logger.log('Already done.'); return; }
+  var key = gjLearnKey_(), days = ['2026-12-22', '2026-12-23'], calls = {}, out = {};
+  days.forEach(function (d) { calls[d] = gjLearnCall_('calldesk_day_counts', { p_key: key, p_day: d }); Logger.log(d + ': ' + JSON.stringify(calls[d])); });
+  var ctx = gjCtx_();
+  ctx.env.withLock(function () {
+    if (ctx.db.reset) ctx.db.reset();
+    days.forEach(function (d) { out[d] = GJPoints.fromSync(ctx, d, [], calls[d]).calldesk; });
+  });
+  ctx.db.flush();
+  props.setProperty('calldesk.resync.2026-12-24', String(Date.now()));
+  var left = gjCtx_().db.rows('Points').filter(function (r) { return r.source === 'calldesk' && r.status !== 'removed'; });
+  Logger.log(JSON.stringify(out) + ' CallDesk points now: ' + JSON.stringify(left.map(function (r) { return [r.personId, r.date, r.item, r.points, r.note]; })));
+}
 /** Read-only check from the editor: what GJ CallDesk's calldesk_day_counts gives for a day (default today, IST). Changes nothing. */
 function calldeskPeek(day) {
   day = typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
