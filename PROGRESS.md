@@ -588,3 +588,11 @@ Decisions he took (17 Dec, 00:30): Harsh chooses delivery himself in the morning
 - Cause found in the app: camera / location errors were toasted with their real text and then rethrown without a code, so the button wrapper covered them at once with the generic "Something went wrong on this screen". A phone whose camera permission is off, or whose camera is busy in another app, saw only the generic text.
 - Fix (app only, no server change): screenError(e) in both button wrappers; a message already shown (e.shown) stays; an unexpected error now shows its text in brackets, so a screenshot tells the cause. Test: test/daily-2026-12-23.test.js.
 - Told the owner what Vikas should do: allow Camera for Chrome, close other apps using the camera, reopen the app.
+
+## 24 Dec 2026 01:38 IST — owner: CallDesk rule changes + remove all CallDesk points
+- low_score: CallDesk now sends it only when Varun / Aakash pressed "Count as violation". Each count = 1 point (the "more than 3" limit is gone). Entries get refs cd:<day>:calldesk-low-score:<n>. The 3-points-a-day CallDesk cap still applies (owner said the cap stays on 22 Dec; not changed now).
+- rang_not_picked: CallDesk forgives the first 5 calls of the day itself; any count (> 0) = 1 point.
+- no_next_step: never sent any more; was never mapped.
+- Cap fix: a removed CallDesk point no longer uses the day's 3.
+- One-off editor function calldeskReset(): removes every live CallDesk point (GJPoints.removeAllCallDesk with the owner as actor; staff are told; the month's points violations follow), then reads CallDesk again for 22 and 23 Dec with the new rules. Guarded by Script Property calldesk.reset.2026-12-24 so it runs once.
+- Tests: test/points.test.js (CallDesk checks 22+24 Dec; reset once).

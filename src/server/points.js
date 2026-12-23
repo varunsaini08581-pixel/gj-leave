@@ -21,13 +21,13 @@
     { key: 'calldesk-cards', item: 'CallDesk: more than 3 call cards late in a day', points: 1, grace: 0, source: 'calldesk' },
     { key: 'calldesk-missed', item: 'CallDesk: more than 10% of calls missed in a day', points: 1, grace: 0, source: 'calldesk' },
     { key: 'calldesk-callbacks', item: 'CallDesk: more than 3 callbacks late in a day', points: 1, grace: 0, source: 'calldesk' },
-    { key: 'calldesk-rang', item: 'CallDesk: more than 3 calls rang and not picked in a day', points: 1, grace: 0, source: 'calldesk' },
+    { key: 'calldesk-rang', item: 'CallDesk: calls rang and not picked (after the first 5 of the day)', points: 1, grace: 0, source: 'calldesk' },
     { key: 'calldesk-report', item: 'CallDesk: daily report not sent', points: 1, grace: 0, source: 'calldesk' },
     { key: 'calldesk-wrong-info', item: 'CallDesk: wrong information given to a customer', points: 2, grace: 0, source: 'calldesk' },
     // Owner 22 Dec 2026: four more CallDesk checks, 1 point each (still at most 3 CallDesk points in a day).
     { key: 'calldesk-followups', item: 'CallDesk: more than 3 follow-ups late in a day', points: 1, grace: 0, source: 'calldesk' },
     { key: 'calldesk-hold', item: 'CallDesk: customer on hold not called before the hold ended', points: 1, grace: 0, source: 'calldesk' },
-    { key: 'calldesk-low-score', item: 'CallDesk: more than 3 calls with a low AI score in a day', points: 1, grace: 0, source: 'calldesk' },
+    { key: 'calldesk-low-score', item: 'CallDesk: low AI score call counted as a violation by Varun / Aakash', points: 1, grace: 0, source: 'calldesk' },
     { key: 'calldesk-idle', item: 'CallDesk: long gap in the shift with no work', points: 1, grace: 0, source: 'calldesk' },
     { key: 'repair-delivery-app', item: 'Repair job delivered without the app entry', points: 1, grace: 0, source: 'manual' },
     { key: 'sale-late', item: 'Sale not entered the same day / entered by Aakash', points: 1, grace: 2, source: 'manual' },
@@ -212,17 +212,19 @@
       if (get('missed_pct') > 0) list.push(['calldesk-missed', 'missed calls above 10%']);
       if (get('card_missing') > 3) list.push(['calldesk-cards', get('card_missing') + ' call cards late']);
       if (get('callback_late') + get('promised_callback_late') > 3) list.push(['calldesk-callbacks', (get('callback_late') + get('promised_callback_late')) + ' callbacks late']);
-      if (get('rang_not_picked') > 3) list.push(['calldesk-rang', get('rang_not_picked') + ' calls rang, not picked']);
+      // Owner 24 Dec 2026: CallDesk itself forgives the first 5 calls of the day; every count it sends is from the 6th call.
+      if (get('rang_not_picked') > 0) list.push(['calldesk-rang', get('rang_not_picked') + ' calls rang, not picked (after the first 5)']);
       if (get('followup_late') > 3) list.push(['calldesk-followups', get('followup_late') + ' follow-ups late']);
       if (get('hold_expiry_late') + get('hold_not_called') > 0) list.push(['calldesk-hold', (get('hold_expiry_late') + get('hold_not_called')) + ' customer(s) on hold not called in time']);
-      if (get('low_score') > 3) list.push(['calldesk-low-score', get('low_score') + ' calls with a low AI score']);
+      // Owner 24 Dec 2026: low_score comes only when Varun / Aakash pressed "Count as violation" in CallDesk: each one is 1 point.
+      for (var ls = 1; ls <= get('low_score'); ls++) list.push(['calldesk-low-score', 'low AI score call ' + ls + ' of ' + get('low_score') + ', counted by Varun / Aakash', ':' + ls]);
       if (get('idle_gap') > 0) list.push(['calldesk-idle', get('idle_gap') + ' long gap(s) with no work']);
       var used = 0;
       list.forEach(function (x) {
         var pts = item(x[0]).points;
         if (used + pts > CALLDESK_CAP) return; // at most 3 CallDesk points in a day
-        var r = add(ctx, { personId: p.id, key: x[0], date: day, ref: 'cd:' + day + ':' + x[0], note: x[1] + ' on ' + day });
-        used += r.repeated ? (Number(r.points) || 0) : r.points;
+        var r = add(ctx, { personId: p.id, key: x[0], date: day, ref: 'cd:' + day + ':' + x[0] + (x[2] || ''), note: x[1] + ' on ' + day });
+        used += r.repeated ? (r.status === 'removed' ? 0 : Number(r.points) || 0) : r.points; // a removed point does not use the day's 3
         out.calldesk++;
       });
     });
@@ -236,7 +238,17 @@
     return out;
   }
 
-  var api = { fromSync: fromSync, BACKLOG_DAY: BACKLOG_DAY, items: items, item: item, add: add, record: record, remove: remove, list: list, ladder: ladder, monthTotal: monthTotal, STEP: STEP };
+  /**
+   * Owner 24 Dec 2026: CallDesk changed its rules, so every CallDesk point recorded so far is taken back (with the note,
+   * the staff member is told, and the month's points violations follow the new total). Run once from the editor.
+   */
+  function removeAllCallDesk(ctx, actor, note) {
+    var ids = ctx.db.rows('Points').filter(function (r) { return r.source === 'calldesk' && live(r); }).map(function (r) { return r.id; });
+    ids.forEach(function (id) { remove(ctx, actor, id, note); });
+    return ids.length;
+  }
+
+  var api = { removeAllCallDesk: removeAllCallDesk, fromSync: fromSync, BACKLOG_DAY: BACKLOG_DAY, items: items, item: item, add: add, record: record, remove: remove, list: list, ladder: ladder, monthTotal: monthTotal, STEP: STEP };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GJPoints = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

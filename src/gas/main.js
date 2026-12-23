@@ -270,6 +270,29 @@ function gjLearnSync_() {
   props.setProperty('learn.done', day);
 }
 
+/**
+ * Run ONCE from the editor (owner, 24 Dec 2026): removes every CallDesk point recorded so far (CallDesk changed its
+ * rules), then reads CallDesk again for 22 and 23 Dec with the new rules. Old items keep their refs, so only the new
+ * kind of entries (a low AI score counted by Varun / Aakash) can come back.
+ */
+function calldeskReset() {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('calldesk.reset.2026-12-24')) { Logger.log('Already done.'); return; }
+  var key = gjLearnKey_(), days = ['2026-12-22', '2026-12-23'], calls = {};
+  days.forEach(function (d) { calls[d] = gjLearnCall_('calldesk_day_counts', { p_key: key, p_day: d }); Logger.log(d + ': ' + JSON.stringify(calls[d])); });
+  var ctx = gjCtx_(), out = {};
+  ctx.env.withLock(function () {
+    if (ctx.db.reset) ctx.db.reset();
+    var owner = ctx.db.rows('People').filter(function (p) { return p.role === 'owner'; })[0];
+    out.removed = GJPoints.removeAllCallDesk(ctx, owner, 'CallDesk rules changed on 24 Dec 2026: all earlier CallDesk points removed by Varun');
+    days.forEach(function (d) { out[d] = GJPoints.fromSync(ctx, d, [], calls[d]).calldesk; });
+  });
+  ctx.db.flush();
+  props.setProperty('calldesk.reset.2026-12-24', String(Date.now()));
+  Logger.log(JSON.stringify(out));
+  var left = gjCtx_().db.rows('Points').filter(function (r) { return r.source === 'calldesk' && r.status !== 'removed'; });
+  Logger.log('CallDesk points now: ' + JSON.stringify(left.map(function (r) { return [r.personId, r.date, r.item, r.points, r.note]; })));
+}
 /** Read-only check from the editor: what GJ CallDesk's calldesk_day_counts gives for a day (default today, IST). Changes nothing. */
 function calldeskPeek(day) {
   day = typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');

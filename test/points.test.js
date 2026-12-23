@@ -65,7 +65,8 @@ function world(startDate) {
   const present = (date, except) => ROSTER.filter(r => r[2] === 'staff' && (except || []).indexOf(r[0].toLowerCase()) === -1).forEach(r => {
     const id = r[0].toLowerCase(); call(date, r[3], 'checkIn', id, PIC); call(date, r[4], 'checkOut', id); });
   function sync(date, hhmm, day, learn, calls) { const db = open(); const e = Object.assign({}, env, { withLock: fn => fn() }); const out = Points.fromSync({ db, now: ist(date, hhmm), env: e }, day, learn, calls); db.flush(); return out; }
-  return { g, cache, call, job, ok, sheet, month, live, present, sync };
+  const ctx = (date, hhmm) => ({ db: open(), now: ist(date, hhmm), env: Object.assign({}, env, { withLock: fn => fn() }) });
+  return { g, cache, call, job, ok, sheet, month, live, present, sync, ctx };
 }
 
 
@@ -151,30 +152,59 @@ test('nightly sync: learning grace 2 days, backlog deadline, CallDesk day cap, s
   assert.equal(w.live('pooja').filter(v => v.source === 'points').length, 1);
 });
 
-test('CallDesk new checks (owner 22 Dec 2026): follow-ups, hold, low AI score, idle gap; 1 point each; still 3 a day at most', () => {
+test('CallDesk checks (owner 22 + 24 Dec 2026): follow-ups, hold, idle gap; rang from the 6th call; each low AI score = 1 point; 3 a day at most', () => {
   const w = world('2026-12-01');
   const D = '2026-12-23';
   w.sync(D, '23:05', D, [], [
-    // exactly at the limits: nothing
-    { name: 'Neha', role: 'telecaller', counts: { followup_late: 3, low_score: 3, hold_expiry_late: 0, hold_not_called: 0, idle_gap: 0 } },
+    // at the limits: nothing (rang_not_picked 0 = within CallDesk's first 5)
+    { name: 'Neha', role: 'telecaller', counts: { followup_late: 3, rang_not_picked: 0, hold_expiry_late: 0, hold_not_called: 0, idle_gap: 0 } },
     // over the limits: 4 checks, but at most 3 points
     { name: 'Pooja', role: 'telecaller', counts: { followup_late: 4, hold_not_called: 1, low_score: 6, idle_gap: 2 } },
-    // hold: the two keys add up; low score alone
-    { name: 'Harsh', role: 'repair', counts: { hold_expiry_late: 1, low_score: 4 } },
-    { name: 'Vikas', role: 'repair', counts: { idle_gap: 1 } }]);
+    // hold: the two keys add up; one low score counted by the owner = 1 point
+    { name: 'Harsh', role: 'repair', counts: { hold_expiry_late: 1, low_score: 1 } },
+    // rang_not_picked 1 (the 6th call) = 1 point; 2 low scores = 2 points
+    { name: 'Vikas', role: 'repair', counts: { rang_not_picked: 1, low_score: 2 } },
+    { name: 'Raunak', role: 'repair', counts: { idle_gap: 1, no_next_step: 9 } }]);
   const of = (id) => w.sheet('Points').filter(r => r.personId === id && r.source === 'calldesk' && r.date === D);
   assert.deepEqual(of('neha'), []);
   assert.deepEqual(of('pooja').map(r => r.item), ['calldesk-followups', 'calldesk-hold', 'calldesk-low-score']);
   assert.equal(of('pooja').reduce((a, r) => a + Number(r.points), 0), 3);
   assert.deepEqual(of('harsh').map(r => [r.item, Number(r.points)]), [['calldesk-hold', 1], ['calldesk-low-score', 1]]);
-  assert.deepEqual(of('vikas').map(r => r.item), ['calldesk-idle']);
   assert.ok(/1 customer\(s\) on hold not called in time/.test(of('harsh')[0].note));
+  assert.deepEqual(of('vikas').map(r => [r.item, Number(r.points)]), [['calldesk-rang', 1], ['calldesk-low-score', 1], ['calldesk-low-score', 1]]);
+  assert.ok(/low AI score call 2 of 2, counted by Varun \/ Aakash/.test(of('vikas')[2].note));
+  assert.deepEqual(of('raunak').map(r => r.item), ['calldesk-idle']); // no_next_step is not a point
   // hard_fail (confirmed wrong information) keeps 2 points and comes first under the cap
   w.sync('2026-12-24', '23:05', '2026-12-24', [], [{ name: 'Pooja', role: 'telecaller', counts: { hard_fail: 1, followup_late: 9, low_score: 9 } }]);
   const p24 = w.sheet('Points').filter(r => r.personId === 'pooja' && r.source === 'calldesk' && r.date === '2026-12-24');
   assert.deepEqual(p24.map(r => [r.item, Number(r.points)]), [['calldesk-wrong-info', 2], ['calldesk-followups', 1]]);
   // the same night again adds nothing
   const n = w.sheet('Points').length;
-  w.sync(D, '23:30', D, [], [{ name: 'Pooja', role: 'telecaller', counts: { followup_late: 4, hold_not_called: 1, low_score: 6, idle_gap: 2 } }]);
+  w.sync(D, '23:30', D, [], [{ name: 'Vikas', role: 'repair', counts: { rang_not_picked: 1, low_score: 2 } }]);
   assert.equal(w.sheet('Points').length, n);
+});
+
+test('owner 24 Dec 2026: all CallDesk points removed once; CallDesk read again with the new rules gives only the new low-score entry', () => {
+  const w = world('2026-12-01');
+  const D = '2026-12-22';
+  w.sync(D, '23:05', D, [], [
+    { name: 'Neha', role: 'telecaller', counts: { daily_report_missing: 1, missed_pct: 1, card_missing: 38 } },
+    { name: 'Pooja', role: 'telecaller', counts: { daily_report_missing: 1, missed_pct: 1, card_missing: 62 } }]);
+  const live = () => w.sheet('Points').filter(r => r.source === 'calldesk' && r.status !== 'removed');
+  assert.equal(live().length, 6);
+  const learnBefore = w.sheet('Points').filter(r => r.source !== 'calldesk').length;
+  const ctx = w.ctx(D, '23:50');
+  const owner = ctx.db.rows('People').find(p => p.role === 'owner');
+  assert.equal(Points.removeAllCallDesk(ctx, owner, 'CallDesk rules changed on 24 Dec 2026'), 6);
+  ctx.db.flush && ctx.db.flush();
+  assert.equal(live().length, 0);
+  assert.ok(w.sheet('Notifications').some(n => n.to === 'pooja' && n.title === 'GJ Points removed' && /CallDesk rules changed/.test(n.body)));
+  // CallDesk again for the same day, new rules: the old items stay removed, the owner-counted low score comes in
+  const ctx2 = w.ctx(D, '23:55');
+  Points.fromSync(ctx2, D, [], [
+    { name: 'Neha', role: 'telecaller', counts: { daily_report_missing: 1, missed_pct: 1, card_missing: 38, low_score: 1 } },
+    { name: 'Pooja', role: 'telecaller', counts: { daily_report_missing: 1, missed_pct: 1, card_missing: 62 } }]);
+  ctx2.db.flush && ctx2.db.flush();
+  assert.deepEqual(live().map(r => [r.personId, r.item, Number(r.points)]), [['neha', 'calldesk-low-score', 1]]);
+  assert.equal(w.sheet('Points').filter(r => r.source !== 'calldesk').length, learnBefore);
 });
