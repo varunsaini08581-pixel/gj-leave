@@ -102,7 +102,7 @@
       if (b.disabled) return;
       if (!armed) { armed = true; b.textContent = typeof question === 'function' ? question() : question; clearTimeout(timer); timer = setTimeout(function () { armed = false; b.textContent = label; }, 6000); return; }
       clearTimeout(timer); armed = false; b.textContent = label; b.disabled = true;
-      Promise.resolve().then(function () { tapped = b; return fn(); }).catch(function (e) { if (!(e && e.code)) toast('Something went wrong on this screen. Please try again.', true); }).then(function () { b.disabled = false; });
+      Promise.resolve().then(function () { tapped = b; return fn(); }).catch(function (e) { screenError(e); }).then(function () { b.disabled = false; });
     });
     return b;
   }
@@ -112,6 +112,14 @@
     return kind + (m && m[1] && m[1] !== 'K' ? ' (' + m[1].trim().slice(0, 30) + ')' : '') + ', ' + (/Chrome|CriOS/.test(u) ? 'Chrome' : /Safari/.test(u) ? 'Safari' : 'browser');
   }
   var toastTimer;
+  // Bug fix (23 Dec 2026, Vikas): a camera problem (permission off, camera busy) was shown for a moment and then covered
+  // by "Something went wrong on this screen", so nobody could see the real reason. A message already shown stays, and
+  // an unexpected error now says what failed, so a screenshot tells us the cause.
+  function screenError(e) {
+    if (e && (e.code || e.shown)) return;
+    var why = e && e.message ? String(e.message).slice(0, 120) : '';
+    toast('Something went wrong on this screen' + (why ? ' (' + why + ')' : '') + '. Please try again.', true);
+  }
   function toast(text, isError) {
     toastEl.textContent = text; toastEl.className = isError ? 'err' : ''; toastEl.hidden = false;
     clearTimeout(toastTimer); toastTimer = setTimeout(function () { toastEl.hidden = true; }, isError ? 6000 : 3000);
@@ -313,7 +321,7 @@
     return function () {
       if (btn.disabled) return;
       btn.disabled = true;
-      Promise.resolve().then(function () { tapped = btn; return fn(); }).catch(function (e) { if (!(e && e.code)) toast('Something went wrong on this screen. Please try again.', true); }).then(function () { btn.disabled = false; });
+      Promise.resolve().then(function () { tapped = btn; return fn(); }).catch(function (e) { screenError(e); }).then(function () { btn.disabled = false; });
     };
   }
   function button(label, cls, fn) { var b = h('button', { class: cls || '', type: 'button' }, label); b.addEventListener('click', busy(b, fn)); return b; }
@@ -607,8 +615,8 @@
         };
         return needLocation(locBox, 'Check-in', t).then(function (pos) { state.camera = true;
         return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: onDelivery ? null : state.me.shopPoint, position: pos,
-          demo: DEMO, dressCheck: false }) /* owner 30 Nov 2026: automatic dress check off */.then(function (shot) { state.camera = false; return sendShot(shot); }, function (e) { state.camera = false; toast(e.message, true); throw e; });
-        }, function (e) { toast(e.message, true); throw e; });
+          demo: DEMO, dressCheck: false }) /* owner 30 Nov 2026: automatic dress check off */.then(function (shot) { state.camera = false; return sendShot(shot); }, function (e) { state.camera = false; toast(e.message, true); if (e && typeof e === 'object') e.shown = true; throw e; });
+        }, function (e) { toast(e.message, true); if (e && typeof e === 'object') e.shown = true; throw e; });
       });
       withIcon(inBtn, 'camera', 22);
       c.appendChild(inBtn);
@@ -640,8 +648,8 @@
     var doOut = function () {
       return needLocation(outLoc, 'Check-out', t).then(function (pos) { state.camera = true;
       return window.GJCamera.capture({ name: state.me.name, deviceShort: state.me.deviceShort, serverOffsetMs: state.offset || 0, shopPoint: deliveryDay ? null : state.me.shopPoint, position: pos,
-        demo: DEMO, dressCheck: false, label: 'Check-out' }).then(function (shot) { state.camera = false; return sendOut(shot); }, function (e) { state.camera = false; toast(e.message, true); throw e; });
-      }, function (e) { toast(e.message, true); throw e; });
+        demo: DEMO, dressCheck: false, label: 'Check-out' }).then(function (shot) { state.camera = false; return sendOut(shot); }, function (e) { state.camera = false; toast(e.message, true); if (e && typeof e === 'object') e.shown = true; throw e; });
+      }, function (e) { toast(e.message, true); if (e && typeof e === 'object') e.shown = true; throw e; });
     };
     if (state.outShot && !(state.outShotFor && state.outShotFor.id === state.me.id && state.outShotFor.date === t.date)) { state.outShot = null; state.outShotFor = null; }
     if (state.outShot) c.appendChild(h('div', { class: 'warn' }, ['Your check-out photo is saved on this phone but was not sent. ', button('Send again', 'primary', function () { return sendOut(state.outShot); })]));

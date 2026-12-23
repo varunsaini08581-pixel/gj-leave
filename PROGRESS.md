@@ -582,3 +582,9 @@ Decisions he took (17 Dec, 00:30): Harsh chooses delivery himself in the morning
 - usps_low and no_next_step also come from the RPC; not mapped (owner did not ask).
 - Test: test/points.test.js 'CallDesk new checks'.
 - 22 Dec 2026 ~14:50 IST: DEPLOYED. Web app version 18 = commit 457ff2c (CallDesk 4 new checks + the 22 Dec daily-run fixes, server 17). Schema unchanged (8), no setupOrUpgrade needed. Full suite 582/582 pass. Live check: app loads, names list loads (12). The nightly sync (from 23:00) uses the new mapping from tonight.
+
+## 23 Dec 2026 10:25 IST — owner: Vikas sees "Something went wrong on this screen"
+- Replayed Vikas's live data (People, leaves, short requests, punches, day minutes, violations, notifications, points, settings) in the demo and tapped Today, Apply, Edit, My month, More, progress, late panel, check-in with camera: no error. His data is fine.
+- Cause found in the app: camera / location errors were toasted with their real text and then rethrown without a code, so the button wrapper covered them at once with the generic "Something went wrong on this screen". A phone whose camera permission is off, or whose camera is busy in another app, saw only the generic text.
+- Fix (app only, no server change): screenError(e) in both button wrappers; a message already shown (e.shown) stays; an unexpected error now shows its text in brackets, so a screenshot tells the cause. Test: test/daily-2026-12-23.test.js.
+- Told the owner what Vikas should do: allow Camera for Chrome, close other apps using the camera, reopen the app.
