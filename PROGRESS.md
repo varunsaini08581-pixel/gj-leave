@@ -598,3 +598,4 @@ Decisions he took (17 Dec, 00:30): Harsh chooses delivery himself in the morning
 - Tests: test/points.test.js (CallDesk checks 22+24 Dec; reset once).
 - 24 Dec 01:56 IST: v19 deployed (544efc0) and calldeskReset run: 14 CallDesk points removed. CallDesk now sends (recomputed with its new rules): 22 Dec nothing; 23 Dec Ashu daily_report_missing 1. That one was not re-added because its old ref (cd:2026-12-23:calldesk-report) existed (removed).
 - Fix: CallDesk refs are now 'cd2:' (new-rules era), plus one-off calldeskResync() (guarded) to read 22 + 23 Dec again. Expected result: only Ashu, 23 Dec, daily report not sent, 1 point.
+- 24 Dec 01:58 IST: v20 deployed (2db3794), calldeskResync run. CallDesk points now: only Ashu, 23 Dec, daily report not sent, 1 point. Tonight's sync (24 Dec) uses the new rules with cd2 refs.
