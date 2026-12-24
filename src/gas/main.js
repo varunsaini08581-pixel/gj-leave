@@ -357,6 +357,38 @@ function ownerTaskManish24Dec() {
   Logger.log('Manish, violations still counted: ' + JSON.stringify(now.rows('Violations').filter(function (x) { return x.personId === WHO && x.disputeState !== 'removed'; }).map(function (x) { return [x.date, x.rule]; })));
   try { GJPush.flush(gjCtx_()); } catch (e) { console.warn('GJ Leave push: ' + (e && e.message)); } // Manish's phone is told now, not at the next hourly run
 }
+/**
+ * Run ONCE from the editor (owner, chat of 24 Dec 2026, 20:52): the shop is open 10:00 to 19:30 from 25 Dec 2026.
+ * Ashu, Neha, Anita, Manish, Pooja 10:00-19:00; Vikas, Muskan, Harsh 10:30-19:30. Same function as the People screen:
+ * the new hours apply from tomorrow, today and before stay judged by the old ones. Who has the right hours already is skipped.
+ */
+function ownerTaskHours24Dec() {
+  var props = PropertiesService.getScriptProperties(), KEY = 'task.2026-12-24.hours';
+  if (props.getProperty(KEY)) { Logger.log('Already done.'); return; }
+  var WANT = { 'ashu-7c2e': ['10:00', '19:00'], neha: ['10:00', '19:00'], anita: ['10:00', '19:00'], manish: ['10:00', '19:00'], pooja: ['10:00', '19:00'],
+    vikas: ['10:30', '19:30'], muskan: ['10:30', '19:30'], harsh: ['10:30', '19:30'] };
+  var FIELDS = ['name', 'group', 'role', 'dutyStart', 'dutyEnd', 'sundayOff', 'noApproval', 'noClash', 'noQuota', 'dressExempt', 'active', 'email', 'phone'];
+  var ctx = gjCtx_(), out = {};
+  ctx.env.withLock(function () {
+    if (ctx.db.reset) ctx.db.reset();
+    var owner = ctx.db.rows('People').filter(function (p) { return p.role === 'owner' && p.active !== false; })[0];
+    var actor = { id: owner.id, name: owner.name, role: 'owner', deviceId: '' };
+    Object.keys(WANT).forEach(function (id) {
+      var m = ctx.db.rows('People').filter(function (p) { return p.id === id; })[0], w = WANT[id];
+      if (!m) throw new Error('Person not found: ' + id);
+      if (m.dutyStart === w[0] && m.dutyEnd === w[1]) { out[id] = 'already ' + w.join('-'); return; }
+      var was = m.dutyStart + '-' + m.dutyEnd, p = { id: id };
+      FIELDS.forEach(function (f) { p[f] = m[f]; });
+      p.dutyStart = w[0]; p.dutyEnd = w[1];
+      GJAdmin.savePerson(ctx, actor, p);
+      out[id] = was + ' -> ' + w.join('-');
+    });
+  });
+  ctx.db.flush();
+  props.setProperty(KEY, String(Date.now()));
+  Logger.log(JSON.stringify(out));
+  Logger.log('Now: ' + gjCtx_().db.rows('People').filter(function (p) { return p.active !== false; }).map(function (p) { return p.name + ' ' + p.dutyStart + '-' + p.dutyEnd; }).join(', '));
+}
 /** Read-only check from the editor: what GJ CallDesk's calldesk_day_counts gives for a day (default today, IST). Changes nothing. */
 function calldeskPeek(day) {
   day = typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
