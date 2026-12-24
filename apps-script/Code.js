@@ -5833,28 +5833,6 @@ function ownerTaskHours24Dec() {
   Logger.log(JSON.stringify(out));
   Logger.log('Now: ' + gjCtx_().db.rows('People').filter(function (p) { return p.active !== false; }).map(function (p) { return p.name + ' ' + p.dutyStart + '-' + p.dutyEnd; }).join(', '));
 }
-/** Run ONCE from the editor (owner, chat of 25 Dec 2026, 00:40): take back Pooja's 3 CallDesk points of 24 Dec 2026. */
-function ownerTaskPooja25Dec() {
-  var props = PropertiesService.getScriptProperties(), KEY = 'task.2026-12-25.pooja';
-  if (props.getProperty(KEY)) { Logger.log('Already done.'); return; }
-  var ctx = gjCtx_(), out = [];
-  ctx.env.withLock(function () {
-    if (ctx.db.reset) ctx.db.reset();
-    var owner = ctx.db.rows('People').filter(function (p) { return p.role === 'owner' && p.active !== false; })[0];
-    var actor = { id: owner.id, name: owner.name, role: 'owner', deviceId: '' };
-    var ids = ctx.db.rows('Points').filter(function (r) { return r.personId === 'pooja' && r.source === 'calldesk' && String(r.date) === '2026-12-24' && r.status === 'counted'; }).map(function (r) { return r.id; });
-    if (ids.length !== 3) throw new Error('Expected 3 points, found ' + ids.length + '. Nothing changed.');
-    ids.forEach(function (id) { out.push(GJPoints.remove(ctx, actor, id, 'Taken back by Varun').total); });
-  });
-  ctx.db.flush();
-  props.setProperty(KEY, String(Date.now()));
-  var db = gjCtx_().db;
-  Logger.log('Totals after each: ' + out.join(', '));
-  Logger.log('Pooja points: ' + JSON.stringify(db.rows('Points').filter(function (r) { return r.personId === 'pooja' && r.date >= '2026-12-24'; }).map(function (r) { return [r.date, r.item, r.points, r.status]; })));
-  Logger.log('Pooja violations: ' + JSON.stringify(db.rows('Violations').filter(function (v) { return v.personId === 'pooja' && v.date >= '2026-12-01'; }).map(function (v) { return [v.date, v.rule, v.disputeState || 'live']; })));
-  try { GJPush.flush(gjCtx_()); } catch (e) { console.warn('GJ Leave push: ' + (e && e.message)); }
-}
-
 /** Read-only check from the editor: what GJ CallDesk's calldesk_day_counts gives for a day (default today, IST). Changes nothing. */
 function calldeskPeek(day) {
   day = typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');

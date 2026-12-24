@@ -633,3 +633,7 @@ Checked before running: dry run on a copy of the live Sheet (exact list of chang
 
 ## 24 Dec 2026 20:52 IST — owner: new timings from 25 Dec (shop 10:00-19:30)
 LIVE 20:54 IST with the one-off editor function `ownerTaskHours24Dec` (commit d2366c0; web app stays version 21): Ashu, Neha, Anita, Manish, Pooja 10:00-19:00; Vikas, Muskan, Harsh 10:30-19:30. Changed: Ashu, Neha (were 09:30-18:30), Anita (was 09:30-17:30: 1 hour longer), Muskan (was 11:00-20:00); the others already had these hours. Not named by the owner, so not touched: Raunak 10:30-19:30, Aakash 11:00-18:00. Sunday hours 12:00-17:00 unchanged.
+
+## 25 Dec 2026 00:40 IST — owner: take back Pooja's 3 CallDesk points
+Done directly in the Sheet (his laptop's connection was too slow to open the Apps Script editor): Points rows 27-29 (24 Dec: missed, cards, rang) removed by varun; Violations row 43 (points:5, 24 Dec) removed by system, "Points went down to 3". Pooja has 3 points left in December (GJ Learn deadline). No notification / Audit row was written.
+STILL TO DO before 23:00 on 25 Dec: load apps-script/Code.js of the latest commit into the editor and save (the nightly job runs the saved code; no deploy needed). Until then the second read of 24 Dec could fill the cleared places with other CallDesk mistakes of that day. Fix: points.fromSync, a taken-back cd2 point keeps its place in the day's limit of 3.
