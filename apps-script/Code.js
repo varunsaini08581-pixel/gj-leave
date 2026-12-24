@@ -3883,7 +3883,8 @@
       var outing = ctx.db.rows('Outings').filter(function (o) { return o.personId === p.id && o.date === date && o.status === 'Approved'; })[0];
       var day = Att.expectedDay(ctx, p, date), start = day.start;
       // Bug fix (24 Dec 2026): a day outside the shop (delivery, buying laptops) has no "late". The board and the daily summary
-      // called such a person late ("Harsh 206 min late" on a delivery day); the board now says where the person is instead.
+      // called such a person late (daily summary of 20 Dec 2026, Harsh's delivery day: "Late: Harsh 116 min (in 13:56)"); the
+      // board now says where the person is instead.
       var trip = Delivery.info(ctx, p.id, date);
       var state = Cal.isRosterOff(p, date) ? 'Roster off' : leave && leave.kind === 'full' ? (leave.route === 'system' ? 'Absent' : 'On leave') : pout ? 'Checked out' : outing ? 'Out right now'
         : pin ? 'In' : now > start + 10 && !trip ? 'Not in yet – late' : 'Not in yet';
