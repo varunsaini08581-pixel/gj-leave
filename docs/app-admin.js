@@ -111,7 +111,9 @@
         if (p.outSince) detail += ' · out since ' + A.timeOf(p.outSince);
         if (p.halfDay) detail += ' · half day from ' + p.halfDay;
         if (p.rosterOff) detail += ' · roster Sunday off';
-        if (p.flag) detail += ' · flag: ' + p.flag.replace(/-/g, ' ');
+        // 24 Dec 2026: a day outside the shop is said in words (before: "late", or nothing at all until the check-in).
+        if (p.outside) detail += ' · ' + (p.outside.kind === 'stock' ? 'Buying laptops' : 'On delivery') + (p.outside.place ? ': ' + p.outside.place : '') + (p.checkInAt ? '' : ' · no check-in yet');
+        if (p.flag && !(p.outside && /^delivery(,off-day)?$/.test(p.flag))) detail += ' · flag: ' + p.flag.replace(/-/g, ' ');
         return h('li', {}, h('div', { class: 'item' }, [window.GJAvatar ? window.GJAvatar(p.name) : null, h('div', { class: 'grow' }, [h('div', { class: 'row' }, [h('strong', {}, p.name), h('span', { class: 'chip ' + (cls[p.state] || 'amber') }, p.state)]), h('div', { class: 'faint' }, p.group + ' · ' + detail)])]));
       })));
     }).catch(function () {});

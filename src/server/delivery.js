@@ -250,11 +250,17 @@
     });
   }
 
+  /** The person's day outside the shop on a date, for the "Shop today" board: { kind, place }, or null. */
+  function info(ctx, personId, date) {
+    var d = dayOf(ctx, personId, date);
+    return d ? { kind: d.kind === 'stock' ? 'stock' : 'delivery', place: d.place || d.placeOther || '' } : null;
+  }
+
   /** Is this a delivery day for the person? (Used by attendance: no late / early, no shop area.) */
   function isOn(ctx, personId, date) { return !!dayOf(ctx, personId, date); }
 
   var api = { start: start, cancel: cancel, track: track, timeline: timeline, setAllowed: setAllowed, staffList: staffList, mine: mine,
-    summaryLines: summaryLines, isOn: isOn, allowed: allowed, hasLocation: hasLocation, GAP_MINUTES: GAP_MINUTES };
+    summaryLines: summaryLines, isOn: isOn, info: info, allowed: allowed, hasLocation: hasLocation, GAP_MINUTES: GAP_MINUTES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GJDelivery = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

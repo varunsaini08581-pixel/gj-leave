@@ -9,6 +9,7 @@
   var Clash = req ? req('../rules/clash.js') : root.GJClash;
   var Core = req ? req('./core.js') : root.GJCore;
   var Att = req ? req('./attendance.js') : root.GJAttendance;
+  var Delivery = req ? req('./delivery.js') : root.GJDelivery;
   var H = Core._;
 
   function boss(actor) { if (actor.role === 'staff') H.fail('FORBIDDEN', 'Only Aakash or Varun.'); }
@@ -26,10 +27,13 @@
       var leave = ctx.db.rows('LeaveRequests').filter(function (r) { return r.personId === p.id && (r.status === 'Approved' || r.status === 'Recorded') && r.dates.indexOf(date) !== -1; })[0];
       var outing = ctx.db.rows('Outings').filter(function (o) { return o.personId === p.id && o.date === date && o.status === 'Approved'; })[0];
       var day = Att.expectedDay(ctx, p, date), start = day.start;
+      // Bug fix (24 Dec 2026): a day outside the shop (delivery, buying laptops) has no "late". The board and the daily summary
+      // called such a person late ("Harsh 206 min late" on a delivery day); the board now says where the person is instead.
+      var trip = Delivery.info(ctx, p.id, date);
       var state = Cal.isRosterOff(p, date) ? 'Roster off' : leave && leave.kind === 'full' ? (leave.route === 'system' ? 'Absent' : 'On leave') : pout ? 'Checked out' : outing ? 'Out right now'
-        : pin ? 'In' : now > start + 10 ? 'Not in yet – late' : 'Not in yet';
+        : pin ? 'In' : now > start + 10 && !trip ? 'Not in yet – late' : 'Not in yet';
       return { id: p.id, name: p.name, group: p.group, state: state, dutyStart: H.dutyOn(ctx, p, date).start, dueAt: start, checkInAt: pin ? pin.at : '', checkOutAt: pout ? pout.at : '',
-        lateMinutes: Cal.isRosterOff(p, date) || H.closedSet(ctx)[date] || (leave && leave.kind === 'full') ? 0 : pin ? Att.uncovered(start, istMin(pin.at), day.win) : (state.indexOf('late') !== -1 ? now - start : 0), photoId: pin ? pin.photoId : '', flag: pin ? pin.flag : '',
+        outside: trip || '', lateMinutes: trip || Cal.isRosterOff(p, date) || H.closedSet(ctx)[date] || (leave && leave.kind === 'full') ? 0 : pin ? Att.uncovered(start, istMin(pin.at), day.win) : (state.indexOf('late') !== -1 ? now - start : 0), photoId: pin ? pin.photoId : '', flag: pin ? pin.flag : '',
         halfDay: leave && leave.kind === 'half' ? leave.halfStart : '', outSince: outing ? outing.approvedAt : '' };
     }) };
   }

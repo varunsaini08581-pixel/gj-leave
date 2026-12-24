@@ -70,10 +70,24 @@
     var who = H.find(ctx, 'People', personId);
     if (!who || who.role !== 'staff') return { total: monthTotal(ctx, personId, month), added: 0 };
     var total = monthTotal(ctx, personId, month), want = Math.min(MAX_STEPS, Math.floor(total / STEP));
-    var have = ctx.db.rows('Violations').filter(function (v) { return v.personId === personId && v.source === 'points' && String(v.date).slice(0, 7) === month && v.disputeState !== 'removed'; })
-      .sort(function (a, b) { return String(a.rule) < String(b.rule) ? -1 : 1; });
-    var added = 0;
-    for (var k = have.length + 1; k <= want; k++) {
+    // Bug fix (24 Dec 2026): the steps were put in order as TEXT ("points:10" before "points:5"). When points went down, the
+    // wrong violation was withdrawn (the 5-point one, not the top one), and when they went up again the same step was written
+    // twice. Each step (5, 10, 15) is now looked at by its number: it exists once while the total reaches it, and not above it.
+    // A step that Varun took back by hand (or after a dispute) stays taken back: it is not written again by the next point.
+    var stepOf = function (v) { return Number(String(v.rule).split(':')[1]) || 0; };
+    var mine = ctx.db.rows('Violations').filter(function (v) { return v.personId === personId && v.source === 'points' && String(v.date).slice(0, 7) === month; });
+    var have = mine.filter(function (v) { return v.disputeState !== 'removed'; }).sort(function (a, b) { return stepOf(a) - stepOf(b); });
+    var forgiven = {}; mine.forEach(function (v) { if (v.disputeState === 'removed' && v.disputeDecidedBy && v.disputeDecidedBy !== 'system') forgiven[stepOf(v)] = 1; });
+    var added = 0, kept = {};
+    // A point was removed: the violations above the new total go (and a second copy of a step, if an older version wrote one).
+    have.forEach(function (v) {
+      var st = stepOf(v);
+      if (st > 0 && st % STEP === 0 && st <= want * STEP && !kept[st]) { kept[st] = 1; return; }
+      ctx.db.update('Violations', v.id, { disputeState: 'removed', disputeText: 'Points went down to ' + total, disputeDecidedBy: 'system', disputeDecidedAt: ctx.now });
+      H.notify(ctx, personId, 'withdrawn', 'Violation withdrawn', H.ruleLabel(v.rule) + ' (the points went down to ' + total + ').', v.id);
+    });
+    for (var k = 1; k <= want; k++) {
+      if (kept[k * STEP] || forgiven[k * STEP]) continue;
       var rule = 'points:' + (k * STEP), id = ctx.env.randomId();
       ctx.db.insert('Violations', { id: id, personId: personId, date: date, rule: rule, source: 'points', proof: month, note: total + ' points in ' + month,
         createdBy: 'system', createdAt: H.stamp(ctx), disputeState: '', disputeAt: '', disputeText: '', disputeDecidedBy: '', disputeDecidedAt: '' });
@@ -81,11 +95,6 @@
       H.byRole(ctx, 'owner').forEach(function (o) { H.notify(ctx, o.id, 'violation', 'Violation: ' + who.name, H.ruleLabel(rule), id); });
       added++;
     }
-    // A point was removed: the violations above the new total go too.
-    have.slice(want).forEach(function (v) {
-      ctx.db.update('Violations', v.id, { disputeState: 'removed', disputeText: 'Points went down to ' + total, disputeDecidedBy: 'system', disputeDecidedAt: ctx.now });
-      H.notify(ctx, personId, 'withdrawn', 'Violation withdrawn', H.ruleLabel(v.rule) + ' (the points went down to ' + total + ').', v.id);
-    });
     return { total: total, added: added };
   }
 
@@ -189,6 +198,9 @@
   var BACKLOG_DAY = '2026-12-24', CALLDESK_CAP = 3;
   function fromSync(ctx, day, learn, calls) {
     var people = ctx.db.rows('People').filter(function (p) { return p.active !== false; }), byPhone = {}, byName = {}, out = { learn: 0, calldesk: 0, unmatched: [] };
+    // A locked month is never changed (24 Dec 2026). It can come up when the last day of a month is read again on the 1st, or a
+    // missed night is sent the next day, after Aakash and Varun have locked the month: nothing is added, the caller is told.
+    if (H.lockedMonths(ctx)[Cal.monthKey(day)]) { out.locked = true; return out; }
     people.forEach(function (p) { if (p.phone) byPhone[String(p.phone)] = p; byName[String(p.name).trim().toLowerCase()] = p; });
     (learn || []).forEach(function (r) {
       var p = byPhone[String(r.mobile)];
@@ -204,7 +216,9 @@
     });
     (calls || []).forEach(function (c) {
       var p = byName[String(c.name || '').trim().toLowerCase()];
-      if (!p || p.role !== 'staff') { if (c.role !== 'owner' && c.role !== 'manager') out.unmatched.push(c.name); return; }
+      // (24 Dec 2026: a CallDesk login of Aakash or Varun is their own, never "a shared login" - whatever role CallDesk gives it.)
+      if (p && p.role !== 'staff') return;
+      if (!p) { if (c.role !== 'owner' && c.role !== 'manager') out.unmatched.push(c.name); return; }
       var n = c.counts || {}, get = function (k) { return Number(n[k]) || 0; };
       var list = [];
       if (get('hard_fail') > 0) list.push(['calldesk-wrong-info', get('hard_fail') + ' time(s)']); // CallDesk sends it only once the owner / manager confirmed it, on the confirm date
@@ -219,12 +233,22 @@
       // Owner 24 Dec 2026: low_score comes only when Varun / Aakash pressed "Count as violation" in CallDesk: each one is 1 point.
       for (var ls = 1; ls <= get('low_score'); ls++) list.push(['calldesk-low-score', 'low AI score call ' + ls + ' of ' + get('low_score') + ', counted by Varun / Aakash', ':' + ls]);
       if (get('idle_gap') > 0) list.push(['calldesk-idle', get('idle_gap') + ' long gap(s) with no work']);
-      var used = 0;
+      // Bug fix (24 Dec 2026): a day can be read more than once (the night itself, and once more the next night). The limit of 3
+      // is for the day as a whole, so what the day already has is counted FIRST. Before, the points were added up in list order:
+      // a late "wrong information" (2 points, first in the list) came on top of 3 points already there = 5 in a day.
+      // A removed point does not use the day's 3, and is not written again (its ref is kept).
+      var refOf = function (x) { return 'cd2:' + day + ':' + x[0] + (x[2] || ''); }; // cd2: CallDesk rules of 24 Dec 2026 (the cd: points before were all removed)
+      var known = {}, used = 0;
+      ctx.db.rows('Points').forEach(function (r) {
+        if (r.personId !== p.id || r.source !== 'calldesk' || String(r.date) !== day) return;
+        known[r.item + '|' + r.proof] = 1;
+        if (live(r)) used += Number(r.points) || 0;
+      });
       list.forEach(function (x) {
         var pts = item(x[0]).points;
-        if (used + pts > CALLDESK_CAP) return; // at most 3 CallDesk points in a day
-        var r = add(ctx, { personId: p.id, key: x[0], date: day, ref: 'cd2:' + day + ':' + x[0] + (x[2] || '') /* cd2: CallDesk rules of 24 Dec 2026 (the cd: points before were all removed) */, note: x[1] + ' on ' + day });
-        used += r.repeated ? (r.status === 'removed' ? 0 : Number(r.points) || 0) : r.points; // a removed point does not use the day's 3
+        if (!known[x[0] + '|' + refOf(x)] && used + pts > CALLDESK_CAP) return; // at most 3 CallDesk points in a day
+        var r = add(ctx, { personId: p.id, key: x[0], date: day, ref: refOf(x), note: x[1] + ' on ' + day });
+        if (!r.repeated) used += r.points;
         out.calldesk++;
       });
     });

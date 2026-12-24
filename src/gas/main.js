@@ -261,9 +261,15 @@ function gjLearnSync_() {
   var phones = Object.keys(inIds).map(function (id) { return byId[id] && String(byId[id].phone || ''); }).filter(function (m) { return /^[6-9][0-9]{9}$/.test(m); });
   var learn = gjLearnCall_('learn_duty_post', { p_key: key, p_day: day, p_mobiles: phones });
   var calls = gjLearnCall_('calldesk_day_counts', { p_key: key, p_day: day });
+  // 24 Dec 2026: CallDesk counts a mistake on the day Varun / Aakash confirm it ("Count as violation", wrong information).
+  // A confirm after this job has run (23:00 to midnight) was never read. The day before is read once more: every entry
+  // has its own ref, so only what is new comes in (the day's limit of 3 CallDesk points still holds).
+  var before = Utilities.formatDate(new Date(new Date(day + 'T12:00:00+05:30').getTime() - 86400000), tz, 'yyyy-MM-dd'), callsBefore = null;
+  if (before >= '2026-12-24') { try { callsBefore = gjLearnCall_('calldesk_day_counts', { p_key: key, p_day: before }); } catch (e) { console.warn('CallDesk, day before: ' + (e && e.message)); } }
   var ctx = gjCtx_();
   ctx.env.withLock(function () {
     if (ctx.db.reset) ctx.db.reset();
+    if (callsBefore) GJPoints.fromSync(ctx, before, [], callsBefore);
     GJPoints.fromSync(ctx, day, learn, calls);
   });
   ctx.db.flush();

@@ -341,6 +341,9 @@ test('R9-12 a leave only on a shop-closed day earns no violation, whichever of t
 // Needs python3 + playwright (as tools/ui-round5.py); skipped when they are missing. Only 127.0.0.1 is contacted.
 // ====================================================================================================================
 test('R9-13 phone app: the automatic refresh does not empty a form that is being filled in', { timeout: 120000 }, t => {
+  // 24 Dec 2026: this test had never run. Its Python text used the JavaScript name __dirname, python3 stopped with a
+  // NameError, and the test took that for "no browser here" and skipped itself (so did every later change of the screens).
+  // Now: only a missing playwright / browser is a skip; anything that goes wrong after the page is open FAILS the test.
   const { spawnSync } = require('node:child_process');
   const py = `
 import subprocess, time, datetime, sys, json
@@ -349,52 +352,68 @@ try:
 except Exception:
     print(json.dumps({'skip': 'playwright is not installed'})); sys.exit(0)
 PORT = 8797
-srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '--bind', '127.0.0.1', '--directory', __dirname + '/../docs'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '--bind', '127.0.0.1', '--directory', ${JSON.stringify(require('node:path').join(__dirname, '..', 'docs'))}], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1.2)
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 URL = 'http://127.0.0.1:%d/index.html?demo=1&poll=1' % PORT
 out = {}
 try:
     with sync_playwright() as p:
-        b = p.chromium.launch()
-        ctx = b.new_context(viewport={'width': 360, 'height': 740}, has_touch=True, is_mobile=True)
-        ctx.route('**/*', lambda r: r.continue_() if '127.0.0.1' in r.request.url else r.abort())
-        pg = ctx.new_page(); pg.set_default_timeout(8000)
-        pg.clock.install(time=datetime.datetime(2026, 11, 20, 9, 0, tzinfo=IST))
-        def login(who):
-            pg.goto(URL); pg.wait_for_selector('#who option', state='attached')
-            pg.select_option('#who', who); pg.fill('#pin', '1234'); pg.click('button:has-text("Sign in")')
-            pg.wait_for_selector('button:has-text("Demo only"), h1:has-text("Hello,")')
-            if pg.locator('text=Demo only: approve this phone').count():
-                pg.click('text=Demo only: approve this phone'); pg.click('button:has-text("Sign in")')
-            pg.wait_for_selector('text=Hello,')
-        login('vikas')
-        card = '.card:has-text("Late or leaving early")'
-        pg.click('button:has-text("I will leave early")'); pg.fill(card + ' input[type=time]', '19:00')
-        pg.evaluate("()=>document.activeElement && document.activeElement.blur()")
-        pg.clock.run_for(35000); pg.wait_for_timeout(500)
-        out['staffTime'] = pg.input_value(card + ' input[type=time]'); out['staffKind'] = pg.inner_text(card + ' .seg button.on')
-        pg.evaluate("()=>{localStorage.removeItem('gjleave.demo')}")
-        login('aakash')
-        pg.evaluate("""()=>{var who='vikas';var r=GJMock.handle({action:'login',args:{personId:who,pin:'1234',deviceToken:null,deviceLabel:'other'},clientVersion:1});GJMock.approveDevices();
-          return GJMock.handle({action:'submitLeave',args:{kind:'full',dates:['2026-11-21'],reasonCode:'Sick',reasonText:'fever'},clientVersion:1,personId:who,deviceToken:r.data.deviceToken})}""")
-        pg.evaluate("n=>{[].slice.call(document.querySelectorAll('#tabs button')).filter(b=>b.firstChild.textContent===n)[0].click()}", 'Approvals')
-        pg.wait_for_timeout(800)
-        sel = 'input[placeholder^="Reason (required to reject)"]'
-        pg.fill(sel, 'Vikas and Neha are both needed on Saturday')
-        pg.evaluate("()=>document.activeElement && document.activeElement.blur()")
-        pg.clock.run_for(35000); pg.wait_for_timeout(500)
-        out['aakashReason'] = pg.input_value(sel)
+        try:
+            b = p.chromium.launch()
+        except Exception as e:
+            print(json.dumps({'skip': 'no browser: ' + str(e)[:160]})); srv.terminate(); sys.exit(0)
+        try:
+            ctx = b.new_context(viewport={'width': 360, 'height': 740}, has_touch=True, is_mobile=True, permissions=['notifications', 'geolocation'], geolocation={'latitude': 29.153676, 'longitude': 75.7237})
+            ctx.route('**/*', lambda r: r.continue_() if '127.0.0.1' in r.request.url else r.abort())
+            pg = ctx.new_page(); pg.set_default_timeout(8000)
+            pg.clock.install(time=datetime.datetime(2026, 11, 20, 9, 0, tzinfo=IST))
+            def clear():
+                # the notifications card and the "Waiting for you" cards are not what this test is about
+                for label in ['Continue for now', 'Later · next', 'Later']:
+                    for _ in range(6):
+                        loc = pg.locator('button:has-text("%s")' % label)
+                        if not loc.count(): break
+                        try: loc.first.click(timeout=800)
+                        except Exception: break
+                        pg.wait_for_timeout(150)
+            def login(who):
+                pg.goto(URL); pg.wait_for_selector('#who option', state='attached')
+                pg.select_option('#who', who); pg.fill('#pin', '1234'); pg.click('button:has-text("Sign in")')
+                pg.wait_for_selector('button:has-text("Demo only"), h1:has-text("Hello,")')
+                if pg.locator('text=Demo only: approve this phone').count():
+                    pg.click('text=Demo only: approve this phone'); pg.click('button:has-text("Sign in")')
+                pg.wait_for_selector('text=Hello,'); pg.wait_for_timeout(600); clear()
+            login('vikas')
+            pg.click('button.action:has-text("Late or leaving early")')
+            card = '.card:has(> h2:has-text("Late or leaving early"))'
+            pg.click(card + ' .seg button:has-text("I will leave early")'); pg.fill(card + ' input[type=time]', '19:00')
+            pg.evaluate("()=>document.activeElement && document.activeElement.blur()")
+            pg.clock.run_for(35000); pg.wait_for_timeout(500)
+            out['staffOpen'] = pg.locator(card).count()
+            out['staffTime'] = pg.input_value(card + ' input[type=time]') if out['staffOpen'] else ''
+            out['staffKind'] = pg.inner_text(card + ' .seg button.on') if out['staffOpen'] else ''
+            pg.evaluate("()=>{localStorage.removeItem('gjleave.demo')}")
+            login('aakash')
+            pg.evaluate('''()=>{var who='vikas';var r=GJMock.handle({action:'login',args:{personId:who,pin:'1234',deviceToken:null,deviceLabel:'other'},clientVersion:1});GJMock.approveDevices();
+              return GJMock.handle({action:'submitLeave',args:{kind:'full',dates:['2026-11-21'],reasonCode:'Sick',reasonText:'fever'},clientVersion:1,personId:who,deviceToken:r.data.deviceToken})}''')
+            pg.evaluate("()=>GJApp.go('approve')")
+            sel = 'input[placeholder^="Reason (required to reject)"]'
+            pg.wait_for_selector(sel); clear()
+            pg.fill(sel, 'Vikas and Neha are both needed on Saturday')
+            pg.evaluate("()=>document.activeElement && document.activeElement.blur()")
+            pg.clock.run_for(35000); pg.wait_for_timeout(500)
+            out['aakashReason'] = pg.input_value(sel) if pg.locator(sel).count() else '(the field is gone)'
+        except Exception as e:
+            out['error'] = str(e)[:400]
         b.close()
-except Exception as e:
-    out['skip'] = 'browser could not run: ' + str(e)[:200]
 finally:
     srv.terminate()
 print(json.dumps(out))
 `;
   const run = spawnSync('python3', ['-c', py], { encoding: 'utf8', timeout: 110000 });
-  let out = null; try { out = JSON.parse(String(run.stdout).trim().split('\n').pop()); } catch (e) { out = { skip: 'python3 did not answer: ' + String(run.stderr || run.error).slice(0, 200) }; }
+  let out = null; try { out = JSON.parse(String(run.stdout).trim().split('\n').pop()); } catch (e) { out = { error: 'python3 did not answer: ' + String(run.stderr || run.error).slice(-400) }; }
   if (out.skip) return t.skip(out.skip);
-  assert.deepEqual(out, { staffTime: '19:00', staffKind: 'I will leave early', aakashReason: 'Vikas and Neha are both needed on Saturday' },
+  assert.deepEqual(out, { staffOpen: 1, staffTime: '19:00', staffKind: 'I will leave early', aakashReason: 'Vikas and Neha are both needed on Saturday' },
     '35 seconds after typing (focus outside the field): ' + JSON.stringify(out));
 });

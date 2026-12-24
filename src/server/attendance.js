@@ -300,7 +300,9 @@
       var day = expectedDay(ctx, person, date);
       // Owner 17 Dec 2026: on a delivery day the check-in is allowed anywhere and at any time, but never without the location.
       var onDelivery = Delivery.isOn(ctx, actor.id, date);
-      if (onDelivery && !Delivery.hasLocation(a)) H.fail('LOCATION', 'Location is off or not allowed. On a delivery day you cannot check in without location. With no check-in, the day counts as leave without notice (absent).');
+      // (24 Dec 2026: not for a check-in that Aakash / Varun enter by hand - the phone or camera failed, so there is no reading.
+      //  Before, a hand entry on a delivery day was refused with "Location is off", and the person stayed absent.)
+      if (onDelivery && !a.byHand && !Delivery.hasLocation(a)) H.fail('LOCATION', 'Location is off or not allowed. On a delivery day you cannot check in without location. With no check-in, the day counts as leave without notice (absent).');
       var where = onDelivery ? { flag: ['delivery'], distance: '' } : placeOf(ctx, a), flag = where.flag, distance = where.distance;
       if (day.fullLeave || Cal.isRosterOff(person, date) || H.closedSet(ctx)[date]) flag.push('off-day');
       var punch = { id: ctx.env.randomId(), personId: actor.id, date: date, kind: 'in', at: ctx.now, photoId: a.photoId || '',
@@ -433,7 +435,7 @@
           history: H.hist(x.history, [{ at: ctx.now, by: actor.id, action: 'absence taken back (check-in entered)' }]) });
       });
       var asThen = { db: ctx.db, env: ctx.env, now: at, stampNow: ctx.now };
-      var r = checkIn(asThen, { id: person.id, name: person.name, role: 'staff', deviceId: '' }, {});
+      var r = checkIn(asThen, { id: person.id, name: person.name, role: 'staff', deviceId: '' }, { byHand: true });
       ctx.db.update('Punches', r.id, { enteredBy: actor.id, note: 'Entered by ' + actor.name + ': ' + String(a.reason).trim(), flag: 'entered-by-manager' });
       H.syncLeaveViolations(ctx, person.id);
       H.audit(ctx, actor.id, 'punch.manual', r.id, { personId: a.personId, time: a.time, reason: a.reason });

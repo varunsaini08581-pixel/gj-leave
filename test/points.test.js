@@ -214,3 +214,165 @@ test('owner 24 Dec 2026: all CallDesk points removed once; CallDesk read again w
   assert.equal(w.sheet('Points').length, n);
   assert.equal(w.sheet('Points').filter(r => r.source !== 'calldesk').length, learnBefore);
 });
+
+test('bug 24 Dec 2026: the 5 / 10 / 15 steps go by number - points down withdraws the TOP step, up again writes it once; a step Varun took back stays back', () => {
+  const w = world('2026-12-01');
+  const D = '2026-12-22';
+  const rec = (who, item, note, hhmm) => w.ok(w.call(D, hhmm || '18:00', 'recordPoint', 'aakash', { personId: who, item, date: D, note }));
+  const steps = (who) => w.sheet('Violations').filter(v => v.personId === who && v.source === 'points' && v.disputeState !== 'removed').map(v => v.rule).sort();
+  // 15 points: five 3-pointers
+  const ids = ['a', 'b', 'c', 'd', 'e'].map((n, i) => rec('vikas', 'false-dead', 'job ' + n, '18:0' + i).id);
+  assert.deepEqual(steps('vikas'), ['points:10', 'points:15', 'points:5']);
+  // one removed: 12 points -> the 15-point step goes (before the fix: the 5-point step went)
+  w.ok(w.call(D, '18:10', 'removePoint', 'aakash', { id: ids[4], note: 'wrong job' }));
+  assert.deepEqual(steps('vikas'), ['points:10', 'points:5']);
+  const gone = w.sheet('Violations').filter(v => v.personId === 'vikas' && v.disputeState === 'removed');
+  assert.deepEqual(gone.map(v => [v.rule, v.disputeDecidedBy]), [['points:15', 'system']]);
+  assert.ok(w.sheet('Notifications').some(n => n.to === 'vikas' && n.title === 'Violation withdrawn' && /15 points/.test(n.body)));
+  // up again to 15: the 15-point step once (before the fix: "points:10" twice or "points:15" twice)
+  rec('vikas', 'part-missing', 'job f', '18:12');
+  assert.deepEqual(steps('vikas'), ['points:10', 'points:15', 'points:5']);
+  // down to 3 points and up again: never two of a step
+  [ids[0], ids[1], ids[2]].forEach((id, i) => w.ok(w.call(D, '18:2' + i, 'removePoint', 'varun', { id, note: 'x' })));
+  assert.deepEqual(steps('vikas'), ['points:5']); // 6 points left
+  rec('vikas', 'false-dead', 'job g', '18:30'); rec('vikas', 'false-dead', 'job h', '18:31'); rec('vikas', 'false-dead', 'job i', '18:32');
+  assert.deepEqual(steps('vikas'), ['points:10', 'points:15', 'points:5']);
+  assert.equal(w.ok(w.call(D, '18:40', 'points', 'aakash', {})).people.find(p => p.personId === 'vikas').total, 15);
+
+  // Varun takes the 5-point violation back by hand: the next point does not write it again; the 10-point step still comes at 10.
+  rec('neha', 'false-dead', 'n1', '19:00'); rec('neha', 'false-dead', 'n2', '19:01'); // 6 points
+  assert.deepEqual(steps('neha'), ['points:5']);
+  const v5 = w.sheet('Violations').find(v => v.personId === 'neha' && v.rule === 'points:5');
+  w.ok(w.call(D, '19:05', 'removeViolation', 'varun', { id: v5.id, note: 'first month of GJ Points' }));
+  rec('neha', 'no-gj-sticker', 'n3', '19:06'); // 7 points
+  assert.deepEqual(steps('neha'), []);
+  rec('neha', 'false-dead', 'n4', '19:07'); // 10 points
+  assert.deepEqual(steps('neha'), ['points:10']);
+  // put back by Varun: it counts again
+  w.ok(w.call(D, '19:10', 'restoreViolation', 'varun', { id: v5.id, note: 'counts after all' }));
+  rec('neha', 'no-gj-sticker', 'n5', '19:11');
+  assert.deepEqual(steps('neha'), ['points:10', 'points:5']);
+});
+
+test('bug 24 Dec 2026: a CallDesk login of Aakash / Varun is not reported as "a shared login"; the day before read again adds only what is new', () => {
+  const w = world('2026-12-01');
+  const D = '2026-12-24';
+  const out = w.sync(D, '23:05', D, [], [
+    { name: 'Aakash', role: 'telecaller', counts: { rang_not_picked: 4 } }, { name: 'varun', role: 'repair', counts: { idle_gap: 1 } },
+    { name: 'Desk 2', role: 'telecaller', counts: { idle_gap: 1 } },
+    { name: 'Pooja', role: 'telecaller', counts: { daily_report_missing: 1, missed_pct: 1 } }]);
+  assert.deepEqual(out.unmatched, ['Desk 2']);
+  assert.equal(w.sheet('Points').filter(r => r.personId === 'aakash' || r.personId === 'varun').length, 0);
+  const note = w.sheet('Notifications').find(n => n.to === 'varun' && /shared login/.test(n.title));
+  assert.ok(note && /"Desk 2"/.test(note.body) && !/Aakash|varun/i.test(note.body.replace('Desk 2', '')));
+  // 23:40 the same evening: Varun presses "Count as violation" on two calls. The next night reads 24 Dec once more.
+  const live = () => w.sheet('Points').filter(r => r.personId === 'pooja' && r.date === D && r.status !== 'removed').map(r => r.item);
+  assert.deepEqual(live(), ['calldesk-report', 'calldesk-missed']);
+  w.sync('2026-12-25', '23:05', D, [], [{ name: 'Pooja', role: 'telecaller', counts: { daily_report_missing: 1, missed_pct: 1, low_score: 2 } }]);
+  assert.deepEqual(live(), ['calldesk-report', 'calldesk-missed', 'calldesk-low-score']); // 3 CallDesk points a day at most
+  const n = w.sheet('Points').length;
+  w.sync('2026-12-26', '23:05', D, [], [{ name: 'Pooja', role: 'telecaller', counts: { daily_report_missing: 1, missed_pct: 1, low_score: 2 } }]);
+  assert.equal(w.sheet('Points').length, n);
+  // the nightly job asks CallDesk for the day before too (from 24 Dec 2026 on)
+  const main = require('node:fs').readFileSync(__dirname + '/../src/gas/main.js', 'utf8');
+  assert.match(main, /if \(before >= '2026-12-24'\)[\s\S]{0,260}calldesk_day_counts[\s\S]{0,700}GJPoints\.fromSync\(ctx, before, \[\], callsBefore\);\s*GJPoints\.fromSync\(ctx, day, learn, calls\);/);
+});
+
+test('bug 24 Dec 2026: a day read a second time (the next night) never goes over 3 CallDesk points; a locked month is left alone', () => {
+  const w = world('2026-12-01');
+  const D = '2026-12-26';
+  const rows = (p, d) => w.sheet('Points').filter(r => r.personId === p && r.date === (d || D) && r.source === 'calldesk');
+  const sum = (p, d) => rows(p, d).filter(r => r.status !== 'removed').reduce((a, r) => a + Number(r.points), 0);
+  const items = (p, d) => rows(p, d).filter(r => r.status !== 'removed').map(r => r.item);
+  // the night itself: three 1-point mistakes = 3 points for Pooja, 1 point for Vikas
+  w.sync(D, '23:05', D, [], [{ name: 'Pooja', role: 'telecaller', counts: { daily_report_missing: 1, missed_pct: 1, rang_not_picked: 2 } },
+    { name: 'Vikas', role: 'telecaller', counts: { daily_report_missing: 1 } }]);
+  assert.deepEqual([sum('pooja'), sum('vikas')], [3, 1]);
+  // 23:30: Varun confirms "wrong information" for both (2 points; the first item of the list). The next night reads the day again.
+  const again = [{ name: 'Pooja', role: 'telecaller', counts: { hard_fail: 1, daily_report_missing: 1, missed_pct: 1, rang_not_picked: 2 } },
+    { name: 'Vikas', role: 'telecaller', counts: { hard_fail: 1, daily_report_missing: 1, idle_gap: 1 } }];
+  w.sync('2026-12-27', '23:05', D, [], again);
+  assert.equal(sum('pooja'), 3, 'Pooja had 3 already: the late 2-point entry does not fit (before the fix: 5 points)');
+  assert.deepEqual(items('pooja'), ['calldesk-report', 'calldesk-missed', 'calldesk-rang']);
+  assert.deepEqual(items('vikas'), ['calldesk-report', 'calldesk-wrong-info'], 'Vikas had 1: the 2-point entry fits (3), the next 1-point entry does not');
+  assert.equal(sum('vikas'), 3);
+  // read a third time: nothing new
+  const n = w.sheet('Points').length;
+  w.sync('2026-12-28', '23:05', D, [], again);
+  assert.equal(w.sheet('Points').length, n);
+  // Varun takes one of Pooja's points back: its place is free for a new 1-point entry (not for the 2-point one), and the removed one stays removed
+  const rang = rows('pooja').find(r => r.item === 'calldesk-rang');
+  w.ok(w.call('2026-12-28', '11:00', 'removePoint', 'varun', { id: rang.id, note: 'Network was down' }));
+  assert.equal(sum('pooja'), 2);
+  w.sync('2026-12-28', '23:05', D, [], [{ name: 'Pooja', role: 'telecaller', counts: { hard_fail: 1, daily_report_missing: 1, missed_pct: 1, rang_not_picked: 2, idle_gap: 1 } }]);
+  assert.deepEqual(items('pooja'), ['calldesk-report', 'calldesk-missed', 'calldesk-idle']);
+  assert.equal(sum('pooja'), 3);
+  assert.equal(rows('pooja').find(r => r.item === 'calldesk-rang').status, 'removed');
+
+  // the last day of a month, read again on the 1st after Aakash and Varun locked the month: a locked month is never changed
+  const L = '2026-12-31';
+  w.sync(L, '23:05', L, [], [{ name: 'Neha', role: 'telecaller', counts: { daily_report_missing: 1 } }]);
+  assert.equal(sum('neha', L), 1);
+  w.ok(w.call('2027-01-01', '10:00', 'lockMonth', 'aakash', { month: '2026-12' }));
+  w.ok(w.call('2027-01-01', '10:05', 'lockMonth', 'varun', { month: '2026-12' }));
+  const pts = w.sheet('Points').length, vio = w.sheet('Violations').length;
+  const out = w.sync('2027-01-01', '23:05', L, [], [{ name: 'Neha', role: 'telecaller', counts: { hard_fail: 1, daily_report_missing: 1 } }]);
+  assert.equal(out.locked, true);
+  assert.deepEqual([w.sheet('Points').length, w.sheet('Violations').length], [pts, vio]);
+  assert.equal(sum('neha', L), 1);
+  // January itself is read as usual
+  const jan = w.sync('2027-01-01', '23:06', '2027-01-01', [], [{ name: 'Neha', role: 'telecaller', counts: { daily_report_missing: 1 } }]);
+  assert.equal(jan.locked, undefined); assert.equal(sum('neha', '2027-01-01'), 1);
+});
+
+// The nightly job itself (Apps Script). Its own text is run here with stand-ins for the Google services, a clock and CallDesk.
+function night(nowIst, opts) {
+  opts = opts || {};
+  const src = require('node:fs').readFileSync(__dirname + '/../src/gas/main.js', 'utf8').match(/function gjLearnSync_\(\) \{[\s\S]*?\n\}/)[0];
+  const NOW = Date.parse(nowIst + ':00+05:30'), RealDate = Date;
+  class FakeDate extends RealDate { constructor(...a) { if (a.length) super(...a); else super(NOW); } static now() { return NOW; } }
+  const fmt = (d, tz, f) => { const s = new RealDate(d.getTime() + 5.5 * 3600e3).toISOString(); return f === 'HH:mm' ? s.slice(11, 16) : s.slice(0, 10); };
+  const props = Object.assign({}, opts.props), log = { rpc: [], sync: [], warn: [], flushed: 0 };
+  const people = [{ id: 'pooja', phone: '9812345678' }, { id: 'neha', phone: '9812345679' }, { id: 'old', phone: '12345' }];
+  const punches = [{ personId: 'pooja', date: opts.inDay || nowIst.slice(0, 10), kind: 'in' }, { personId: 'old', date: opts.inDay || nowIst.slice(0, 10), kind: 'in' }, { personId: 'neha', date: '2026-12-01', kind: 'in' }];
+  const ctx = () => ({ db: { rows: t => t === 'People' ? people : t === 'Punches' ? punches : [], reset() {}, flush() { log.flushed++; } }, env: { withLock: fn => fn() } });
+  const call = (name, a) => { log.rpc.push(name + ' ' + a.p_day + (a.p_mobiles ? ' ' + a.p_mobiles.join(',') : '')); if (opts.fail && opts.fail(name, a)) throw new Error('CallDesk is down'); return [{ from: name, day: a.p_day }]; };
+  const run = new Function('Date', 'Utilities', 'PropertiesService', 'gjLearnKey_', 'gjCtx_', 'gjLearnCall_', 'GJPoints', 'console', src + '\nreturn gjLearnSync_();');
+  let threw = '';
+  try {
+    run(FakeDate, { formatDate: fmt }, { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) }, () => 'key', ctx, call,
+      { fromSync: (c, day, learn, calls) => { log.sync.push(day + ' learn:' + learn.length + ' calls:' + calls.length + ' from:' + (calls[0] ? calls[0].day : '')); } }, { warn: m => log.warn.push(m), error: m => log.warn.push(m), log() {} });
+  } catch (e) { threw = e.message; }
+  return Object.assign(log, { props, threw });
+}
+test('the nightly job (24 Dec 2026): reads the day before once more from 25 Dec on; a failed second read does not stop the night; a day is done once', () => {
+  // 24 Dec, 23:04: the night of 24 Dec. The day before (23 Dec, the old rules, all taken back) is NOT read again.
+  let n = night('2026-12-24T23:04');
+  assert.deepEqual(n.rpc, ['learn_duty_post 2026-12-24 9812345678', 'calldesk_day_counts 2026-12-24']); // only phones of people who checked in, 10 digits
+  assert.deepEqual(n.sync, ['2026-12-24 learn:1 calls:1 from:2026-12-24']);
+  assert.equal(n.props['learn.done'], '2026-12-24'); assert.equal(n.threw, '');
+  // 25 Dec, 23:10: 24 Dec is read once more (a "Count as violation" pressed after 23:00), before the day itself
+  n = night('2026-12-25T23:10', { props: { 'learn.done': '2026-12-24' } });
+  assert.deepEqual(n.rpc, ['learn_duty_post 2026-12-25 9812345678', 'calldesk_day_counts 2026-12-25', 'calldesk_day_counts 2026-12-24']);
+  assert.deepEqual(n.sync, ['2026-12-24 learn:0 calls:1 from:2026-12-24', '2026-12-25 learn:1 calls:1 from:2026-12-25']);
+  assert.equal(n.props['learn.done'], '2026-12-25');
+  // the same night again (the timer fires every hour): nothing is asked, nothing is written
+  n = night('2026-12-25T23:40', { props: { 'learn.done': '2026-12-25' } });
+  assert.deepEqual([n.rpc, n.sync], [[], []]);
+  // before 23:00 nothing happens for today; a night that was missed is sent the next day, with ITS day before
+  n = night('2026-12-26T10:15', { props: { 'learn.done': '2026-12-25' } });
+  assert.deepEqual([n.rpc, n.sync], [[], []]);
+  n = night('2026-12-27T09:15', { props: { 'learn.done': '2026-12-25' }, inDay: '2026-12-26' });
+  assert.deepEqual(n.sync, ['2026-12-25 learn:0 calls:1 from:2026-12-25', '2026-12-26 learn:1 calls:1 from:2026-12-26']);
+  assert.equal(n.props['learn.done'], '2026-12-26');
+  // the second read fails (CallDesk down for a moment): the night itself is still done, with a warning
+  n = night('2026-12-28T23:05', { props: { 'learn.done': '2026-12-27' }, fail: (name, a) => name === 'calldesk_day_counts' && a.p_day === '2026-12-27' });
+  assert.deepEqual(n.sync, ['2026-12-28 learn:1 calls:1 from:2026-12-28']);
+  assert.equal(n.props['learn.done'], '2026-12-28'); assert.equal(n.threw, ''); assert.equal(n.warn.length, 1);
+  // the night's own read fails: nothing is marked done (the next hour tries again)
+  n = night('2026-12-29T23:05', { props: { 'learn.done': '2026-12-28' }, fail: (name, a) => name === 'calldesk_day_counts' && a.p_day === '2026-12-29' });
+  assert.deepEqual(n.sync, []); assert.equal(n.props['learn.done'], '2026-12-28'); assert.match(n.threw, /CallDesk is down/);
+  // month and year end: 1 Jan reads 31 Dec once more
+  n = night('2027-01-01T23:05', { props: { 'learn.done': '2026-12-31' } });
+  assert.deepEqual(n.sync, ['2026-12-31 learn:0 calls:1 from:2026-12-31', '2027-01-01 learn:1 calls:1 from:2027-01-01']);
+});
