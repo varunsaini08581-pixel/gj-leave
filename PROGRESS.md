@@ -630,3 +630,6 @@ Done LIVE 20:32 IST with the one-off editor function `ownerTaskManish24Dec` (src
 - Duty hours 09:30-18:30 -> 10:00-19:00 from 25 Dec (24 Dec and before stay judged by the old hours; People.history).
 - Not touched: his two November violations (25 Nov dress, 29 Nov absent without request) and his 4 not-informed late times of December (4, 14, 19, 24 Dec) - the next not-informed late / early gives a violation at once.
 Checked before running: dry run on a copy of the live Sheet (exact list of changed cells; second run changes nothing), tonight's hourly / evening / end-of-day jobs after the change (violation stays removed), arrivals of 25 Dec at 09:47 / 10:00 / 10:09 (not late) and 10:12 (12 min late). Checked after: live Sheet - one violation row and Manish's row changed, nobody else's hours.
+
+## 24 Dec 2026 20:52 IST — owner: new timings from 25 Dec (shop 10:00-19:30)
+LIVE 20:54 IST with the one-off editor function `ownerTaskHours24Dec` (commit d2366c0; web app stays version 21): Ashu, Neha, Anita, Manish, Pooja 10:00-19:00; Vikas, Muskan, Harsh 10:30-19:30. Changed: Ashu, Neha (were 09:30-18:30), Anita (was 09:30-17:30: 1 hour longer), Muskan (was 11:00-20:00); the others already had these hours. Not named by the owner, so not touched: Raunak 10:30-19:30, Aakash 11:00-18:00. Sunday hours 12:00-17:00 unchanged.
