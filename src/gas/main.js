@@ -315,6 +315,48 @@ function calldeskResync() {
   var left = gjCtx_().db.rows('Points').filter(function (r) { return r.source === 'calldesk' && r.status !== 'removed'; });
   Logger.log(JSON.stringify(out) + ' CallDesk points now: ' + JSON.stringify(left.map(function (r) { return [r.personId, r.date, r.item, r.points, r.note]; })));
 }
+/**
+ * Run ONCE from the editor (owner, chat of 24 Dec 2026, 20:23): "remove Manish's violation, and make Manish's time 10 to 7".
+ * 1. His violation "Unannounced leave" of 23 Dec 2026 (his only one this month) is removed with the same function as the
+ *    owner's own Remove button: marked "Removed by Varun" (so no later re-check brings it back), Manish is told, the audit keeps it.
+ * 2. His duty hours become 10:00 to 19:00 with the same function as the People screen: they apply from tomorrow, today stays
+ *    judged by the hours of this morning.
+ * The violation is touched only if it is exactly the one the owner meant; a part that is already done is skipped.
+ */
+function ownerTaskManish24Dec() {
+  var props = PropertiesService.getScriptProperties(), KEY = 'task.2026-12-24.manish';
+  if (props.getProperty(KEY)) { Logger.log('Already done.'); return; }
+  var VID = 'b7f2580630e34f3ca5050216a962482e', WHO = 'manish', FROM = '10:00', TO = '19:00';
+  var FIELDS = ['name', 'group', 'role', 'dutyStart', 'dutyEnd', 'sundayOff', 'noApproval', 'noClash', 'noQuota', 'dressExempt', 'active', 'email', 'phone'];
+  var ctx = gjCtx_(), out = {};
+  ctx.env.withLock(function () {
+    if (ctx.db.reset) ctx.db.reset();
+    var owner = ctx.db.rows('People').filter(function (p) { return p.role === 'owner' && p.active !== false; })[0];
+    var actor = { id: owner.id, name: owner.name, role: 'owner', deviceId: '' };
+    var v = ctx.db.rows('Violations').filter(function (x) { return x.id === VID; })[0];
+    if (!v || v.personId !== WHO || v.rule !== 'unannounced-leave' || v.date !== '2026-12-23') out.violation = 'NOT TOUCHED, it is not the expected one: ' + JSON.stringify(v ? [v.personId, v.rule, v.date, v.disputeState] : null);
+    else if (v.disputeState === 'removed') out.violation = 'already removed';
+    else { GJAdmin.removeViolation(ctx, actor, VID, 'Varun\'s decision, 24 Dec 2026'); out.violation = 'removed'; }
+    var m = ctx.db.rows('People').filter(function (p) { return p.id === WHO; })[0];
+    if (!m) out.hours = 'NOT TOUCHED, person not found';
+    else if (m.dutyStart === FROM && m.dutyEnd === TO) out.hours = 'already ' + FROM + ' to ' + TO;
+    else {
+      var was = m.dutyStart + ' to ' + m.dutyEnd, p = { id: WHO };
+      FIELDS.forEach(function (f) { p[f] = m[f]; });
+      p.dutyStart = FROM; p.dutyEnd = TO;
+      GJAdmin.savePerson(ctx, actor, p);
+      out.hours = was + ' -> ' + FROM + ' to ' + TO + ' (from tomorrow)';
+    }
+  });
+  ctx.db.flush();
+  if (!/NOT TOUCHED/.test(JSON.stringify(out))) props.setProperty(KEY, String(Date.now()));
+  Logger.log(JSON.stringify(out));
+  var now = gjCtx_().db, me = now.rows('People').filter(function (p) { return p.id === WHO; })[0], vv = now.rows('Violations').filter(function (x) { return x.id === VID; })[0];
+  Logger.log('Manish now: ' + JSON.stringify(me ? { dutyStart: me.dutyStart, dutyEnd: me.dutyEnd, history: me.history } : null));
+  Logger.log('Violation now: ' + JSON.stringify(vv ? { date: vv.date, rule: vv.rule, state: vv.disputeState, by: vv.disputeDecidedBy, note: vv.note } : null));
+  Logger.log('Manish, violations still counted: ' + JSON.stringify(now.rows('Violations').filter(function (x) { return x.personId === WHO && x.disputeState !== 'removed'; }).map(function (x) { return [x.date, x.rule]; })));
+  try { GJPush.flush(gjCtx_()); } catch (e) { console.warn('GJ Leave push: ' + (e && e.message)); } // Manish's phone is told now, not at the next hourly run
+}
 /** Read-only check from the editor: what GJ CallDesk's calldesk_day_counts gives for a day (default today, IST). Changes nothing. */
 function calldeskPeek(day) {
   day = typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
