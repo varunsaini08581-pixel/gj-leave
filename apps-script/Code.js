@@ -4744,13 +4744,14 @@
       // Bug fix (24 Dec 2026): a day can be read more than once (the night itself, and once more the next night). The limit of 3
       // is for the day as a whole, so what the day already has is counted FIRST. Before, the points were added up in list order:
       // a late "wrong information" (2 points, first in the list) came on top of 3 points already there = 5 in a day.
-      // A removed point does not use the day's 3, and is not written again (its ref is kept).
+      // A point that was taken back is not written again (its ref is kept) and still uses its place in the day (25 Dec 2026):
+      // otherwise the second read would fill the place Varun has just cleared with another mistake of the same day.
       var refOf = function (x) { return 'cd2:' + day + ':' + x[0] + (x[2] || ''); }; // cd2: CallDesk rules of 24 Dec 2026 (the cd: points before were all removed)
       var known = {}, used = 0;
       ctx.db.rows('Points').forEach(function (r) {
         if (r.personId !== p.id || r.source !== 'calldesk' || String(r.date) !== day) return;
         known[r.item + '|' + r.proof] = 1;
-        if (live(r)) used += Number(r.points) || 0;
+        if (live(r) || (r.status === 'removed' && /^cd2:/.test(String(r.proof)))) used += Number(r.points) || 0;
       });
       list.forEach(function (x) {
         var pts = item(x[0]).points;
@@ -5832,6 +5833,28 @@ function ownerTaskHours24Dec() {
   Logger.log(JSON.stringify(out));
   Logger.log('Now: ' + gjCtx_().db.rows('People').filter(function (p) { return p.active !== false; }).map(function (p) { return p.name + ' ' + p.dutyStart + '-' + p.dutyEnd; }).join(', '));
 }
+/** Run ONCE from the editor (owner, chat of 25 Dec 2026, 00:40): take back Pooja's 3 CallDesk points of 24 Dec 2026. */
+function ownerTaskPooja25Dec() {
+  var props = PropertiesService.getScriptProperties(), KEY = 'task.2026-12-25.pooja';
+  if (props.getProperty(KEY)) { Logger.log('Already done.'); return; }
+  var ctx = gjCtx_(), out = [];
+  ctx.env.withLock(function () {
+    if (ctx.db.reset) ctx.db.reset();
+    var owner = ctx.db.rows('People').filter(function (p) { return p.role === 'owner' && p.active !== false; })[0];
+    var actor = { id: owner.id, name: owner.name, role: 'owner', deviceId: '' };
+    var ids = ctx.db.rows('Points').filter(function (r) { return r.personId === 'pooja' && r.source === 'calldesk' && String(r.date) === '2026-12-24' && r.status === 'counted'; }).map(function (r) { return r.id; });
+    if (ids.length !== 3) throw new Error('Expected 3 points, found ' + ids.length + '. Nothing changed.');
+    ids.forEach(function (id) { out.push(GJPoints.remove(ctx, actor, id, 'Taken back by Varun').total); });
+  });
+  ctx.db.flush();
+  props.setProperty(KEY, String(Date.now()));
+  var db = gjCtx_().db;
+  Logger.log('Totals after each: ' + out.join(', '));
+  Logger.log('Pooja points: ' + JSON.stringify(db.rows('Points').filter(function (r) { return r.personId === 'pooja' && r.date >= '2026-12-24'; }).map(function (r) { return [r.date, r.item, r.points, r.status]; })));
+  Logger.log('Pooja violations: ' + JSON.stringify(db.rows('Violations').filter(function (v) { return v.personId === 'pooja' && v.date >= '2026-12-01'; }).map(function (v) { return [v.date, v.rule, v.disputeState || 'live']; })));
+  try { GJPush.flush(gjCtx_()); } catch (e) { console.warn('GJ Leave push: ' + (e && e.message)); }
+}
+
 /** Read-only check from the editor: what GJ CallDesk's calldesk_day_counts gives for a day (default today, IST). Changes nothing. */
 function calldeskPeek(day) {
   day = typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');

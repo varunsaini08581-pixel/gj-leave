@@ -4743,13 +4743,14 @@
       // Bug fix (24 Dec 2026): a day can be read more than once (the night itself, and once more the next night). The limit of 3
       // is for the day as a whole, so what the day already has is counted FIRST. Before, the points were added up in list order:
       // a late "wrong information" (2 points, first in the list) came on top of 3 points already there = 5 in a day.
-      // A removed point does not use the day's 3, and is not written again (its ref is kept).
+      // A point that was taken back is not written again (its ref is kept) and still uses its place in the day (25 Dec 2026):
+      // otherwise the second read would fill the place Varun has just cleared with another mistake of the same day.
       var refOf = function (x) { return 'cd2:' + day + ':' + x[0] + (x[2] || ''); }; // cd2: CallDesk rules of 24 Dec 2026 (the cd: points before were all removed)
       var known = {}, used = 0;
       ctx.db.rows('Points').forEach(function (r) {
         if (r.personId !== p.id || r.source !== 'calldesk' || String(r.date) !== day) return;
         known[r.item + '|' + r.proof] = 1;
-        if (live(r)) used += Number(r.points) || 0;
+        if (live(r) || (r.status === 'removed' && /^cd2:/.test(String(r.proof)))) used += Number(r.points) || 0;
       });
       list.forEach(function (x) {
         var pts = item(x[0]).points;

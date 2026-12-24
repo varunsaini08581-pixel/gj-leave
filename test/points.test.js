@@ -300,13 +300,13 @@ test('bug 24 Dec 2026: a day read a second time (the next night) never goes over
   const n = w.sheet('Points').length;
   w.sync('2026-12-28', '23:05', D, [], again);
   assert.equal(w.sheet('Points').length, n);
-  // Varun takes one of Pooja's points back: its place is free for a new 1-point entry (not for the 2-point one), and the removed one stays removed
+  // Varun takes one of Pooja's points back: the next read neither writes it again nor fills its place with another mistake of that day (25 Dec 2026)
   const rang = rows('pooja').find(r => r.item === 'calldesk-rang');
   w.ok(w.call('2026-12-28', '11:00', 'removePoint', 'varun', { id: rang.id, note: 'Network was down' }));
   assert.equal(sum('pooja'), 2);
   w.sync('2026-12-28', '23:05', D, [], [{ name: 'Pooja', role: 'telecaller', counts: { hard_fail: 1, daily_report_missing: 1, missed_pct: 1, rang_not_picked: 2, idle_gap: 1 } }]);
-  assert.deepEqual(items('pooja'), ['calldesk-report', 'calldesk-missed', 'calldesk-idle']);
-  assert.equal(sum('pooja'), 3);
+  assert.deepEqual(items('pooja'), ['calldesk-report', 'calldesk-missed']);
+  assert.equal(sum('pooja'), 2);
   assert.equal(rows('pooja').find(r => r.item === 'calldesk-rang').status, 'removed');
 
   // the last day of a month, read again on the 1st after Aakash and Varun locked the month: a locked month is never changed
