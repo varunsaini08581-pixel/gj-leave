@@ -389,6 +389,24 @@ function ownerTaskHours24Dec() {
   Logger.log(JSON.stringify(out));
   Logger.log('Now: ' + gjCtx_().db.rows('People').filter(function (p) { return p.active !== false; }).map(function (p) { return p.name + ' ' + p.dutyStart + '-' + p.dutyEnd; }).join(', '));
 }
+/** Run ONCE from the editor (owner, chat of 27 Dec 2026, 00:15): take back every CallDesk point that counts now (6: Ashu 5, Harsh 1). The daily check goes on. */
+function ownerTaskCallDesk27Dec() {
+  var props = PropertiesService.getScriptProperties(), KEY = 'task.2026-12-27.calldesk';
+  if (props.getProperty(KEY)) { Logger.log('Already done.'); return; }
+  var ctx = gjCtx_(), n = 0;
+  ctx.env.withLock(function () {
+    if (ctx.db.reset) ctx.db.reset();
+    var owner = ctx.db.rows('People').filter(function (p) { return p.role === 'owner' && p.active !== false; })[0];
+    n = GJPoints.removeAllCallDesk(ctx, { id: owner.id, name: owner.name, role: 'owner', deviceId: '' }, 'All CallDesk points taken back by Varun, 27 Dec 2026');
+  });
+  ctx.db.flush();
+  props.setProperty(KEY, String(Date.now()));
+  var db = gjCtx_().db;
+  Logger.log('Taken back: ' + n + '. CallDesk points still counted: ' + db.rows('Points').filter(function (r) { return r.source === 'calldesk' && r.status !== 'removed'; }).length);
+  Logger.log('Violations now: ' + JSON.stringify(db.rows('Violations').filter(function (v) { return v.disputeState !== 'removed' && v.date >= '2026-12-01'; }).map(function (v) { return [v.personId, v.date, v.rule]; })));
+  try { GJPush.flush(gjCtx_()); } catch (e) { console.warn('GJ Leave push: ' + (e && e.message)); }
+}
+
 /** Read-only check from the editor: what GJ CallDesk's calldesk_day_counts gives for a day (default today, IST). Changes nothing. */
 function calldeskPeek(day) {
   day = typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
