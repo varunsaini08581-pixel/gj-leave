@@ -905,10 +905,12 @@
         // A request nobody decided, for a day that has gone by with no check-in, is still a day away.
         var gone = !counted && H.OPEN[r.status] && d <= today && !Cal.isRosterOff(person, d) && H.dayOver(ctx, person, d) && !H.hasCheckIn(ctx, personId, d);
         if (gone && Cal.monthKey(d) === monthKey) undecided.push(d);
-        if (counted || gone) days.push({ date: d, amount: r.kind === 'half' ? 0.5 : 1, penaltyEmergency: !!r.penaltyEmergency && counted });
+        if (counted || gone) days.push({ date: d, amount: r.kind === 'half' ? 0.5 : 1, penaltyEmergency: !!r.penaltyEmergency && counted, group: r.id,
+          what: gone ? 'Away, request still waiting' : r.route === 'system' || r.status === H.ABSENT ? 'Absent' : (H.isEmergency(r, closed) ? 'Emergency leave' : 'Leave') + (r.kind === 'half' ? ', half day' : ''),
+          reason: r.route === 'system' || r.status === H.ABSENT ? '' : r.reasonCode || '' });
       });
     });
-    mm.converted.forEach(function (c) { days.push({ date: c.date, amount: c.amount }); });
+    mm.converted.forEach(function (c) { days.push({ date: c.date, amount: c.amount, what: 'Automatic leave for late / early', group: 'auto:' + c.date }); });
     var salary = mm.pay ? mm.pay.fixedSalary : 0;
     var quota = Leave.monthQuota({ sundayOff: person.sundayOff, history: person.history, salary: salary }, monthKey, days);
     var violations = ctx.db.rows('Violations').filter(function (v) {
@@ -927,7 +929,8 @@
     return {
       month: monthKey, personId: personId, name: person.name, onPayroll: !person.noQuota,
       leaves: { total: quota.total, free: Leave.CFG.freeLeaves, left: quota.left, rosterSundays: quota.rosterSundays, taken: quota.leavesTaken,
-        emergencies: emergencies, emergenciesAllowed: Leave.CFG.maxEmergencies, daysCut: quota.daysCut, autoHalfDays: mm.converted, undecided: undecided },
+        emergencies: emergencies, emergenciesAllowed: Leave.CFG.maxEmergencies, daysCut: quota.daysCut, autoHalfDays: mm.converted, undecided: undecided,
+        days: quota.days },
       bank: { minutes: mm.run.bankMinutes, used: mm.run.bankUsed, left: mm.run.bankLeft, beyond: mm.run.beyondBankMinutes,
         passesUsed: mm.run.passesUsed, passes: Minutes.DEFAULTS.freePasses, notInformed: mm.run.notInformedCount,
         days: mm.events.map(function (m, i) { var l = mm.run.lines[i]; return { date: m.date, kind: m.kind, minutes: m.minutes, counted: l.counted, fromBank: l.fromBank, informed: m.informed, notes: l.notes || [] }; }) },

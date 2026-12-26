@@ -698,7 +698,8 @@ test('one calendar month (November 2026, 5 Sundays) for all 11 people, every job
   // ---- special approval: both approvers' status ----
   eq(S.apprA1.leaves.map(l => [l.name, l.status, l.waitingFor]), [['Bhawna', 'Special – waiting', 'Aakash and Varun']]);
   eq(S.apprA1.leaves[0].context.ruleResult, ['More than 3 days in a row: needs Aakash and Varun.', 'Above the 5 free leaves this month by 1.']);
-  eq(S.apprA1.leaves[0].context.month, { leaves: 2, free: 5, emergencies: 0, bankLeft: 80, violations: 0 });     // 2 roster Sundays; 40 min used on the 2nd
+  const { days: leaveDays, ...monthFacts } = S.apprA1.leaves[0].context.month; eq(leaveDays.map(d => [d.date, d.what]), [['2026-11-15', 'Roster Sunday'], ['2026-11-22', 'Roster Sunday']]);
+  eq(monthFacts, { leaves: 2, free: 5, emergencies: 0, bankLeft: 80, violations: 0 });     // 2 roster Sundays; 40 min used on the 2nd
   eq(S.apprA1.leaves[0].context.awayToo.map(a => a.name + ' ' + a.date.slice(8) + ' ' + a.why), ['Neha 22 roster Sunday', 'Manish 22 roster Sunday', 'Anita 22 roster Sunday']);
   eq([S.L12a.status, S.L12a.approvals], ['Special – waiting', { aakash: 'yes', varun: '' }]);
   eq(S.apprA2.leaves, []); eq(S.apprV2.leaves.map(l => [l.name, l.waitingFor]), [['Bhawna', 'Varun']]); eq(S.L12v.status, 'Approved');

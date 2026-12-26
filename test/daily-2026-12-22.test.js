@@ -21,7 +21,7 @@ test('server: the mark is in the own / boss view only (read-only field)', () => 
   assert.equal(typeof Api.handle, 'function');
 });
 test('server 17: previewLeave may join a batch; the app joins it only from server 17 on', () => {
-  assert.match(read('src/server/api.js'), /var SERVER_VERSION = 17;/);
+  assert.ok(Number(read("src/server/api.js").match(/var SERVER_VERSION = (\d+);/)[1]) >= 17);
   assert.match(read('src/server/api.js'), /previewLeave: 1 \}; \/\/ 22 Dec 2026/);
   assert.ok(read('docs/app.js').includes("(body.action === 'previewLeave' && ((state.me && state.me.serverVersion) || 0) >= 17)"));
   assert.ok(read('docs/app.js').includes("text.addEventListener('blur', function () { touched = true; preview(true, true); });"));

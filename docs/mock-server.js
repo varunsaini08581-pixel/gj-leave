@@ -241,7 +241,7 @@
   function monthQuota(person, monthKey, leaveDays, cfg) {
     cfg = cfg || CFG;
     var sundays = Cal.rosterSundaysInMonth(person, monthKey);
-    var taken = 0, penaltyDays = 0, perDay = {};
+    var taken = 0, penaltyDays = 0, perDay = {}, list = sundays.map(function (d) { return { date: d, amount: 1, what: 'Roster Sunday', group: 'roster:' + d }; });
     (leaveDays || []).forEach(function (l) {
       if (Cal.monthKey(l.date) !== monthKey) return;
       if (sundays.indexOf(l.date) !== -1) return;
@@ -250,6 +250,8 @@
       var room = Math.max(0, 1 - (perDay[l.date] || 0)), amount = Math.min(l.amount, room);
       perDay[l.date] = (perDay[l.date] || 0) + amount;
       if (l.penaltyEmergency) penaltyDays += amount; else taken += amount;
+      // Owner 26 Dec 2026: not only how many leaves, also WHICH days. The list is made here, where the count is made, so both always agree.
+      if (amount > 0) list.push({ date: l.date, amount: amount, what: l.what || 'Leave', reason: l.reason || '', group: l.group || '', outside: !!l.penaltyEmergency });
     });
     var total = sundays.length + taken;
     var above = Math.max(0, total - cfg.freeLeaves);
@@ -258,6 +260,7 @@
       rosterSundays: sundays.length,
       leavesTaken: taken,
       total: total,                       // counted inside the 5
+      days: list.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }),
       left: Math.max(0, cfg.freeLeaves - total),
       daysAboveQuota: above,
       penaltyEmergencyDays: penaltyDays,  // outside the 5, always cut
@@ -3159,10 +3162,12 @@
         // A request nobody decided, for a day that has gone by with no check-in, is still a day away.
         var gone = !counted && H.OPEN[r.status] && d <= today && !Cal.isRosterOff(person, d) && H.dayOver(ctx, person, d) && !H.hasCheckIn(ctx, personId, d);
         if (gone && Cal.monthKey(d) === monthKey) undecided.push(d);
-        if (counted || gone) days.push({ date: d, amount: r.kind === 'half' ? 0.5 : 1, penaltyEmergency: !!r.penaltyEmergency && counted });
+        if (counted || gone) days.push({ date: d, amount: r.kind === 'half' ? 0.5 : 1, penaltyEmergency: !!r.penaltyEmergency && counted, group: r.id,
+          what: gone ? 'Away, request still waiting' : r.route === 'system' || r.status === H.ABSENT ? 'Absent' : (H.isEmergency(r, closed) ? 'Emergency leave' : 'Leave') + (r.kind === 'half' ? ', half day' : ''),
+          reason: r.route === 'system' || r.status === H.ABSENT ? '' : r.reasonCode || '' });
       });
     });
-    mm.converted.forEach(function (c) { days.push({ date: c.date, amount: c.amount }); });
+    mm.converted.forEach(function (c) { days.push({ date: c.date, amount: c.amount, what: 'Automatic leave for late / early', group: 'auto:' + c.date }); });
     var salary = mm.pay ? mm.pay.fixedSalary : 0;
     var quota = Leave.monthQuota({ sundayOff: person.sundayOff, history: person.history, salary: salary }, monthKey, days);
     var violations = ctx.db.rows('Violations').filter(function (v) {
@@ -3181,7 +3186,8 @@
     return {
       month: monthKey, personId: personId, name: person.name, onPayroll: !person.noQuota,
       leaves: { total: quota.total, free: Leave.CFG.freeLeaves, left: quota.left, rosterSundays: quota.rosterSundays, taken: quota.leavesTaken,
-        emergencies: emergencies, emergenciesAllowed: Leave.CFG.maxEmergencies, daysCut: quota.daysCut, autoHalfDays: mm.converted, undecided: undecided },
+        emergencies: emergencies, emergenciesAllowed: Leave.CFG.maxEmergencies, daysCut: quota.daysCut, autoHalfDays: mm.converted, undecided: undecided,
+        days: quota.days },
       bank: { minutes: mm.run.bankMinutes, used: mm.run.bankUsed, left: mm.run.bankLeft, beyond: mm.run.beyondBankMinutes,
         passesUsed: mm.run.passesUsed, passes: Minutes.DEFAULTS.freePasses, notInformed: mm.run.notInformedCount,
         days: mm.events.map(function (m, i) { var l = mm.run.lines[i]; return { date: m.date, kind: m.kind, minutes: m.minutes, counted: l.counted, fromBank: l.fromBank, informed: m.informed, notes: l.notes || [] }; }) },
@@ -3965,7 +3971,7 @@
     var h0 = (r.history || [])[0];
     if (h0 && h0.action === 'submitted' && h0.by === r.personId) { var nth = H.sentOnDay(ctx, r.personId, h0.at, r.id, true) + 1; if (nth > 3) out.tooMany = nth; }
     var mm = Att.myMonth(ctx, p.id, Cal.monthKey(r.dates[0]));
-    out.month = { leaves: mm.leaves.total, free: mm.leaves.free, emergencies: mm.leaves.emergencies, bankLeft: mm.bank.left, violations: mm.ladder.violations };
+    out.month = { leaves: mm.leaves.total, free: mm.leaves.free, emergencies: mm.leaves.emergencies, bankLeft: mm.bank.left, violations: mm.ladder.violations, days: mm.leaves.days || [] };
     return out;
   }
 
@@ -5023,7 +5029,7 @@
   var Points = (typeof require !== 'undefined') ? require('./points.js') : root.GJPoints;
 
   var MIN_CLIENT_VERSION = 1; // version gate: an old cached app must update before it can do anything
-  var SERVER_VERSION = 17;    // goes up with every server release; the phone shows it under More
+  var SERVER_VERSION = 18;    // goes up with every server release; the phone shows it under More
   var Schema = (typeof require !== 'undefined') ? require('./schema.js') : root.GJSchema;
   var Leave = (typeof require !== 'undefined') ? require('../rules/leave.js') : root.GJLeave;
 

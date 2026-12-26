@@ -459,6 +459,7 @@
       r.people.forEach(function (p) {
         cards.push(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('strong', {}, p.name), h('span', { class: 'chip ' + (p.ladder.notice ? 'red' : p.ladder.bonusLost ? 'amber' : 'green') }, p.ladder.violations + ' violation(s)')]),
           h('p', { class: 'muted' }, 'Leaves ' + p.leaves.total + ' / ' + p.leaves.free + ' · Emergencies ' + p.leaves.emergencies + ' · Bank used ' + p.bank.used + ' min' + (p.bank.beyond ? ' (+' + p.bank.beyond + ' beyond)' : '')),
+          p.leaves.days && p.leaves.days.length ? h('p', {}, [h('strong', {}, 'Leave dates: '), A.leaveDaysLine(p.leaves.days)]) : null,
           p.wouldBeDeducted ? h('p', {}, (p.onPayroll ? 'Would be deducted (estimate): Rs ' : 'If on payroll: Rs ') + p.wouldBeDeducted.total) : null,
           p.wouldBeDeducted && p.wouldBeDeducted.lines.length ? h('ul', { class: 'list' }, p.wouldBeDeducted.lines.map(function (l) { return h('li', { class: 'muted' }, l); })) : null,
           r.locked ? null : button('Open ' + p.name + '’s month', 'small', function () { A.go('month', { personId: p.personId, month: m, back: function () { open('report', m); } }); })]));

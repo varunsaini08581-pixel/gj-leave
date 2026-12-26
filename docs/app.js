@@ -158,6 +158,33 @@
   var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   function niceDate(d) { return (+d.slice(8)) + ' ' + MON[+d.slice(5, 7) - 1]; }
   function niceDates(ds) { return ds.length === 1 ? niceDate(ds[0]) : niceDate(ds[0]) + ' – ' + niceDate(ds[ds.length - 1]) + ' (' + ds.length + ' days)'; }
+  // Owner 26 Dec 2026: "so many leaves" alone does not say when. The days behind the count, one line for days that belong together.
+  function leaveGroups(days) {
+    var out = [];
+    (days || []).forEach(function (d) {
+      var g = out[out.length - 1];
+      if (g && d.group && g.group === d.group && d.what === g.what) { g.dates.push(d.date); g.amount += d.amount; return; }
+      out.push({ group: d.group, what: d.what, reason: d.reason, outside: d.outside, dates: [d.date], amount: d.amount });
+    });
+    return out;
+  }
+  /** Consecutive days as a range, others one by one: "25 – 27 Dec", "4 Dec, 9 Dec". */
+  function groupDates(ds) {
+    var run = ds.every(function (d, i) { return !i || addDays(ds[i - 1], 1) === d; });
+    return ds.length === 1 ? niceDate(ds[0]) : run ? niceDate(ds[0]) + ' – ' + niceDate(ds[ds.length - 1]) : ds.map(niceDate).join(', ');
+  }
+  function amountText(n) { return n === 0.5 ? 'half day' : n + (n === 1 ? ' day' : ' days'); }
+  function leaveDaysList(days) {
+    if (!days) return null; // a month locked before this list existed, or an older server
+    if (!days.length) return h('p', { class: 'faint' }, 'No leave this month.');
+    var today = todayStr();
+    return h('ul', { class: 'list' }, leaveGroups(days).map(function (g) {
+      return h('li', {}, [h('div', { class: 'row' }, [h('strong', {}, groupDates(g.dates)), h('span', { class: 'num' }, amountText(g.amount))]),
+        h('div', { class: 'muted' }, g.what + (g.reason ? ' · ' + g.reason : '') + (g.outside ? ' · not in the free leaves' : '') + (g.dates[0] > today ? ' · coming' : ''))]);
+    }));
+  }
+  /** The same in one line, for cards: "6 Dec (Roster Sunday), 25 – 27 Dec (Leave)". */
+  function leaveDaysLine(days) { return leaveGroups(days).map(function (g) { return groupDates(g.dates) + ' (' + g.what + ')'; }).join(', '); }
   // Bug fix (15 Dec 2026): "now" on this phone follows the server's clock (state.offset, set from every "me" answer).
   // A phone whose clock or date is wrong no longer opens the wrong month, offers the wrong dates or hides the dispute button.
   function nowMs() { return Date.now() + (state.offset || 0); }
@@ -957,6 +984,7 @@
       cards.push(acc('apply', 'Leaves', L.total + ' of ' + L.free + ' used · ' + L.left + ' left', [h('div', { class: 'row' }, [h('span', {}, 'Used'), h('span', { class: 'big' }, L.total + ' / ' + L.free)]),
         h('div', { class: 'bar' + (L.total > L.free ? ' over' : '') }, h('span', { style: 'width:' + Math.min(100, L.total / L.free * 100) + '%' })),
         h('p', { class: 'muted' }, 'Roster Sundays ' + L.rosterSundays + ' · Leaves taken ' + L.taken + ' · Left ' + L.left),
+        L.days ? h('p', { style: 'margin-top:10px' }, h('strong', {}, 'Dates')) : null, leaveDaysList(L.days),
         h('p', { class: 'muted' }, 'Emergencies ' + L.emergencies + ' of ' + L.emergenciesAllowed + (L.emergencies >= L.emergenciesAllowed ? ' · the next emergency is a violation' : '')),
         L.undecided && L.undecided.length ? h('p', { class: 'muted' }, 'Counted, not decided yet: ' + L.undecided.map(niceDate).join(', ') + ' (away, and the request is still waiting)') : null], true));
       cards.push(acc('wallet', '2-hour bank', B.left + ' min left · passes ' + B.passesUsed + ' of ' + B.passes + ' used', [h('div', { class: 'row' }, [h('span', {}, 'Left'), h('span', { class: 'big' }, B.left + ' min')]),
@@ -1026,6 +1054,7 @@
           cx && cx.ruleResult.length ? h('div', { class: 'warn' }, 'Why it needs you: ' + cx.ruleResult.join(' ')) : null,
           cx ? h('p', { class: 'muted', style: 'margin-top:8px' }, [I('users', 15), ' Also away: ' + (cx.awayToo.length ? cx.awayToo.map(function (x) { return x.name + ' (' + niceDate(x.date) + ', ' + x.why + ')'; }).join(', ') : 'nobody')]) : null,
           facts,
+          cx && cx.month && cx.month.days && cx.month.days.length ? h('p', { class: 'muted', style: 'margin-top:8px' }, 'Leaves this month: ' + leaveDaysLine(cx.month.days)) : null,
           h('div', { class: 'btns' }, button('Open ' + r.name + '’s month', 'tiny', function () { go('month', { personId: r.personId, month: r.dates[0].slice(0, 7), back: function () { go('approve'); } }); })),
           decide('Approve', function (w) { return run(api('decideLeave', { id: r.id, approve: true, reason: w })).then(function (x) { toast(x.status); }); },
             function (w) { return run(api('decideLeave', { id: r.id, approve: false, reason: w }), 'Rejected.'); })]));
@@ -1156,7 +1185,7 @@
   }
   window.GJAvatar = avatar;
   window.GJApp = { lastTap: function () { return tapped; }, twoPass: twoPass, skeleton: skeleton, avatar: avatar, I: I, h: h, show: show, toast: toast, api: api, run: run, button: button, confirmButton: confirmButton, whenOf: whenOf, state: state, VIEWS: VIEWS, go: go, drawTabs: drawTabs,
-    niceDate: niceDate, niceDates: niceDates, timeOf: timeOf, todayStr: todayStr, addDays: addDays, statusChip: statusChip, MON: MON, RULE_TEXT: RULE_TEXT, position: position, shiftMonth: shiftMonth, whenIdle: whenIdle, redraw: redraw };
+    niceDate: niceDate, niceDates: niceDates, leaveDaysLine: leaveDaysLine, timeOf: timeOf, todayStr: todayStr, addDays: addDays, statusChip: statusChip, MON: MON, RULE_TEXT: RULE_TEXT, position: position, shiftMonth: shiftMonth, whenIdle: whenIdle, redraw: redraw };
   try { if (navigator.serviceWorker && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js'); } catch (e) { /* the app works without it */ }
   function boot() {
     if (state.session.deviceToken) start();

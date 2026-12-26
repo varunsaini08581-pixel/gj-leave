@@ -49,7 +49,7 @@
   function monthQuota(person, monthKey, leaveDays, cfg) {
     cfg = cfg || CFG;
     var sundays = Cal.rosterSundaysInMonth(person, monthKey);
-    var taken = 0, penaltyDays = 0, perDay = {};
+    var taken = 0, penaltyDays = 0, perDay = {}, list = sundays.map(function (d) { return { date: d, amount: 1, what: 'Roster Sunday', group: 'roster:' + d }; });
     (leaveDays || []).forEach(function (l) {
       if (Cal.monthKey(l.date) !== monthKey) return;
       if (sundays.indexOf(l.date) !== -1) return;
@@ -58,6 +58,8 @@
       var room = Math.max(0, 1 - (perDay[l.date] || 0)), amount = Math.min(l.amount, room);
       perDay[l.date] = (perDay[l.date] || 0) + amount;
       if (l.penaltyEmergency) penaltyDays += amount; else taken += amount;
+      // Owner 26 Dec 2026: not only how many leaves, also WHICH days. The list is made here, where the count is made, so both always agree.
+      if (amount > 0) list.push({ date: l.date, amount: amount, what: l.what || 'Leave', reason: l.reason || '', group: l.group || '', outside: !!l.penaltyEmergency });
     });
     var total = sundays.length + taken;
     var above = Math.max(0, total - cfg.freeLeaves);
@@ -66,6 +68,7 @@
       rosterSundays: sundays.length,
       leavesTaken: taken,
       total: total,                       // counted inside the 5
+      days: list.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }),
       left: Math.max(0, cfg.freeLeaves - total),
       daysAboveQuota: above,
       penaltyEmergencyDays: penaltyDays,  // outside the 5, always cut
