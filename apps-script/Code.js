@@ -5859,6 +5859,41 @@ function ownerTaskCallDesk27DecKeepReports() {
   try { GJPush.flush(gjCtx_()); } catch (e) { console.warn('GJ Leave push: ' + (e && e.message)); }
 }
 
+/**
+ * Run ONCE from the editor (owner, chat of 27 Dec 2026, 00:21), Anita: 1. she had told him about 21 Dec: that violation goes.
+ * 2. Her hours were meant to be 10:00-17:30 from 25 Dec (10:00-19:00 was a mistake): 25 and 26 Dec are corrected in her hours history and counted again.
+ */
+function ownerTaskAnita27Dec() {
+  var props = PropertiesService.getScriptProperties(), KEY = 'task.2026-12-27.anita';
+  if (props.getProperty(KEY)) { Logger.log('Already done.'); return; }
+  var ctx = gjCtx_(), out = {};
+  ctx.env.withLock(function () {
+    if (ctx.db.reset) ctx.db.reset();
+    var owner = ctx.db.rows('People').filter(function (p) { return p.role === 'owner' && p.active !== false; })[0];
+    var actor = { id: owner.id, name: owner.name, role: 'owner', deviceId: '' };
+    var a = ctx.db.rows('People').filter(function (p) { return p.id === 'anita'; })[0];
+    if (a.dutyStart !== '10:00' || a.dutyEnd !== '17:30') throw new Error('Hours are not 10:00-17:30 now: ' + a.dutyStart + '-' + a.dutyEnd + '. Nothing changed.');
+    var v = ctx.db.rows('Violations').filter(function (x) { return x.personId === 'anita' && x.date === '2026-12-21' && x.rule === 'unannounced-leave' && x.disputeState !== 'removed'; });
+    if (v.length !== 1) throw new Error('Expected 1 violation on 21 Dec, found ' + v.length + '. Nothing changed.');
+    out.days = [];
+    var hist = a.history.map(function (h) {
+      if (h.until !== '2026-12-25' && h.until !== '2026-12-26') return h;
+      out.days.push(h.until); var c = {}; Object.keys(h).forEach(function (k) { c[k] = h[k]; }); c.dutyStart = '10:00'; c.dutyEnd = '17:30'; return c;
+    });
+    ctx.db.update('People', 'anita', { history: hist });
+    ['2026-12-25', '2026-12-26'].forEach(function (d) { GJCore._.hooks.recountDay(ctx, 'anita', d); });
+    GJCore._.audit(ctx, owner.id, 'person.hours-corrected', 'anita', '25 and 26 Dec 2026: 10:00-17:30');
+    GJAdmin.removeViolation(ctx, actor, v[0].id, 'She had informed him before');
+  });
+  ctx.db.flush();
+  props.setProperty(KEY, String(Date.now()));
+  var db = gjCtx_().db;
+  Logger.log(JSON.stringify(out));
+  Logger.log('Anita minutes: ' + JSON.stringify(db.rows('DayMinutes').filter(function (m) { return m.personId === 'anita'; }).map(function (m) { return [m.date, m.kind, m.minutes, m.note]; })));
+  Logger.log('Violations now: ' + JSON.stringify(db.rows('Violations').filter(function (x) { return x.disputeState !== 'removed' && x.date >= '2026-12-01'; }).map(function (x) { return [x.personId, x.date, x.rule]; })));
+  try { GJPush.flush(gjCtx_()); } catch (e) { console.warn('GJ Leave push: ' + (e && e.message)); }
+}
+
 /** Read-only check from the editor: what GJ CallDesk's calldesk_day_counts gives for a day (default today, IST). Changes nothing. */
 function calldeskPeek(day) {
   day = typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
