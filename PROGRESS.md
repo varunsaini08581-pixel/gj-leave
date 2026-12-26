@@ -643,3 +643,6 @@ Leave.monthQuota now also returns the days behind the count (date, amount, what,
 
 ## 27 Dec 2026 00:15 / 00:17 IST — owner: take back the CallDesk points, but NOT "daily report not sent"
 LIVE 00:18 with the one-off editor function `ownerTaskCallDesk27DecKeepReports` (6553a36): 4 points of Ashu (24 Dec missed + cards, 25 Dec cards, 26 Dec idle gap) taken back; her violation points:5 (25 Dec) was withdrawn by itself. Kept: Ashu 23 Dec and Harsh 24 Dec (daily report). The nightly check goes on as before. December violations left: Ashu 19 Dec (left 80 min early, not informed), Anita 21 Dec (unannounced leave), Anita 26 Dec (left 85 min early, not informed: first day of leaving at the old time after her hours became 10:00-19:00).
+
+## 27 Dec 2026 00:21 IST — owner: Anita (Aunty)
+One-off editor function `ownerTaskAnita27Dec` (877c0c2): 21 Dec violation removed (she had told him); her hours are 10:00-17:30 (he had set that himself, from 27 Dec) and now also for 25 and 26 Dec (10:00-19:00 was a mistake), so the 85 minutes and the violation of 26 Dec are gone.
