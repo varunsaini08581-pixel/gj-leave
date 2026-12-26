@@ -250,9 +250,13 @@
       var live = list.filter(function (v) { return !v.removed; }).length;
       var cards = [back(), h('h1', {}, 'Violations'), h('p', { class: 'sub' }, (A.MON ? A.MON[+month.slice(5) - 1] + ' ' + month.slice(0, 4) : month) + ': ' + live + ' active, ' + (list.length - live) + ' removed. Remove one given by mistake; a removed one never comes back by itself.')];
       if (prev) cards.push(h('div', { class: 'btns' }, [button('Previous month', 'small', function () { turn(V.violations, prev); }), next && next <= A.todayStr().slice(0, 7) ? button('Next month', 'small', function () { turn(V.violations, next); }) : null]));
+      // Owner 27 Dec 2026: mails at 10 AM and 8 PM until he has checked them.
+      var unseen = list.filter(function (v) { return v.unseen; });
+      if (unseen.length) cards.push(h('div', { class: 'card' }, [h('h2', {}, unseen.length + ' not checked yet'), h('p', { class: 'muted' }, 'You get a mail at 10 AM and 8 PM until you check them. Remove the ones that should not count, then tap below.'),
+        h('div', { class: 'btns' }, button('I have checked these', 'primary', function () { return run(api('violationsSeen', { upTo: Math.max.apply(null, unseen.map(function (v) { return Number(v.at); })) }), 'Marked as checked. The mails stop.').then(after(function () { V.violations(month); })); }))]));
       list.forEach(function (v) {
         var note = h('input', { placeholder: v.removed ? 'Why is it put back? (required)' : 'Why is it removed? (required)', maxlength: 200 });
-        cards.push(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('strong', {}, v.name + ' · ' + A.niceDate(v.date)), h('span', { class: 'chip ' + (v.removed ? 'blue' : 'red') }, v.removed ? 'Removed' : 'Active')]),
+        cards.push(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('strong', {}, v.name + ' · ' + A.niceDate(v.date)), h('span', { class: 'chip ' + (v.removed ? 'blue' : 'red') }, v.removed ? 'Removed' : v.unseen ? 'New' : 'Active')]),
           h('p', {}, A.RULE_TEXT[v.rule] || v.rule), v.note ? h('p', { class: 'muted' }, v.note) : null, note,
           h('div', { class: 'btns' }, v.removed
             ? button('Put back', '', function () { return run(api('restoreViolation', { id: v.id, note: note.value }), 'Put back.').then(after(function () { V.violations(month); })); })
@@ -569,7 +573,7 @@
     }
     role.value = p.role; sun.value = sunNow;
     function tick(label, key) { var cb = h('input', { type: 'checkbox', class: 'tick' }); cb.checked = key === 'active' ? p.active !== false : !!p[key]; return { key: key, cb: cb, el: h('label', { style: 'font-weight:400;margin:6px 0' }, [cb, label]) }; }
-    var ticks = [tick('Active', 'active'), tick('No approval needed (recorded only)', 'noApproval'), tick('Clash rules do not block this person', 'noClash'), tick('Not on payroll (no quota or deduction)', 'noQuota'), tick('Exempt from the dress check', 'dressExempt')];
+    var ticks = [tick('Active', 'active'), tick('No approval needed (recorded only)', 'noApproval'), tick('Clash rules do not block this person', 'noClash'), tick('Not on payroll (no quota or deduction)', 'noQuota')];
     show([button('‹ Back', 'small', function () { open('people'); }), h('h1', {}, p.id ? 'Edit ' + p.name : 'New person'),
       h('div', { class: 'card' }, [field('Name', name), field('Group', group), field('Role', role), field('Duty start', ds), field('Duty end', de), field('Sunday off', sun), field('Email', email), field('Phone', phone)].concat(ticks.map(function (t) { return t.el; })).concat([
         h('div', { class: 'btns' }, button('Save', 'primary', function () {

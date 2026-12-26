@@ -201,15 +201,39 @@
     return { absent: absent, summary: lines };
   }
 
+  /**
+   * Owner 27 Dec 2026: "I did not know these violations were there; mail me again and again." Every violation of this and the last month
+   * that Varun has not marked as checked (Violations screen, Settings 'violationsSeenAt') goes to him by e-mail and phone at 10:00 and at 20:00,
+   * every day, until he marks it or removes it. One mail with all of them, and the GJ Points of the month below.
+   */
+  function violationMail(ctx) {
+    var hour = new Date(ctx.now + H.IST_OFFSET_MS).getUTCHours(), slot = hour >= 20 ? '20' : hour >= 10 ? '10' : '';
+    if (!slot) return 0;
+    var today = H.today(ctx), month = Cal.monthKey(today), last = Cal.monthKey(Cal.addDays(month + '-01', -1)), seen = Number(setting(ctx, 'violationsSeenAt')) || 0;
+    var names = {}, n = 0; ctx.db.rows('People').forEach(function (p) { names[p.id] = p.name; });
+    var open = ctx.db.rows('Violations').filter(function (v) {
+      var m = String(v.date).slice(0, 7);
+      return v.disputeState !== 'removed' && (m === month || m === last) && Number(v.createdAt) > seen;
+    }).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+    if (!open.length) return 0;
+    var pts = {}; ctx.db.rows('Points').forEach(function (r) { if (String(r.date).slice(0, 7) === month && r.status === 'counted') pts[r.personId] = (pts[r.personId] || 0) + (Number(r.points) || 0); });
+    var lines = open.map(function (v) { return H.niceDates([v.date]) + ' \u00b7 ' + (names[v.personId] || v.personId) + ' \u00b7 ' + H.ruleLabel(v.rule) + (v.note ? ' (' + String(v.note).slice(0, 80) + ')' : ''); });
+    var board = Object.keys(pts).sort(function (a, b) { return pts[b] - pts[a]; }).map(function (id) { return (names[id] || id) + ' ' + pts[id]; });
+    // The mail cuts a text at 500 letters: the list comes first, and says how many more there are.
+    var body = lines.slice(0, 5).join('\n  ') + (lines.length > 5 ? '\n  and ' + (lines.length - 5) + ' more' : '') + (board.length ? '\n  GJ Points this month: ' + board.join(', ') : '') + '\n  Open More > Violations: remove it, or tap "I have checked these".';
+    H.byRole(ctx, 'owner').forEach(function (o) { n += once(ctx, o.id, 'violation-mail', today + ':' + slot, open.length + (open.length === 1 ? ' violation' : ' violations') + ' to check', body) ? 1 : 0; });
+    return n;
+  }
+
   function run(ctx, job, mailer) {
     if (job === 'emails') return sendEmails(ctx, mailer);
-    if (job === 'hourly') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return { reminders: reminders(ctx), warnings: warnings(ctx) }; });
+    if (job === 'hourly') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return { reminders: reminders(ctx), warnings: warnings(ctx), violations: violationMail(ctx) }; });
     if (job === 'evening') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return eveningBefore(ctx); });
     if (job === 'endOfDay') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return endOfDay(ctx); });
     throw new Error('Unknown job ' + job);
   }
 
-  var api = { run: run, sendEmails: sendEmails, reminders: reminders, warnings: warnings, eveningBefore: eveningBefore, endOfDay: endOfDay };
+  var api = { violationMail: violationMail, run: run, sendEmails: sendEmails, reminders: reminders, warnings: warnings, eveningBefore: eveningBefore, endOfDay: endOfDay };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GJJobs = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

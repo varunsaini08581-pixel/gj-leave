@@ -3314,7 +3314,7 @@
   }
 
   var api = { requestShort: requestShort, decideShort: decideShort, checkIn: checkIn, checkOut: checkOut, goingOut: goingOut, decideOuting: decideOuting,
-    imBack: imBack, confirmBack: confirmBack, _setDressCheck: function (on) { DRESS_CHECK_ON = !!on; }, _dressCheckOn: function () { return DRESS_CHECK_ON; }, manualCheckOut: manualCheckOut, inShopNow: inShopNow, sendHomeEarly: sendHomeEarly, undoCheckOut: undoCheckOut, undoCheckIn: undoCheckIn, cancelShort: cancelShort, changeShort: changeShort, overrideShort: overrideShort, keepAbsent: keepAbsent, expectedDay: expectedDay, uncovered: uncovered, decideDress: decideDress, manualCheckIn: manualCheckIn, effectOf: effectOf, hints: hints, dressIssues: dressIssues, remindBack: remindBack, myMonth: myMonth, liveMonth: liveMonth, endOfDay: endOfDay, excuseAbsence: excuseAbsence,
+    imBack: imBack, confirmBack: confirmBack, _setDressCheck: function (on) { DRESS_CHECK_ON = H.dressOn = !!on; }, _dressCheckOn: function () { return DRESS_CHECK_ON; }, manualCheckOut: manualCheckOut, inShopNow: inShopNow, sendHomeEarly: sendHomeEarly, undoCheckOut: undoCheckOut, undoCheckIn: undoCheckIn, cancelShort: cancelShort, changeShort: changeShort, overrideShort: overrideShort, keepAbsent: keepAbsent, expectedDay: expectedDay, uncovered: uncovered, decideDress: decideDress, manualCheckIn: manualCheckIn, effectOf: effectOf, hints: hints, dressIssues: dressIssues, remindBack: remindBack, myMonth: myMonth, liveMonth: liveMonth, endOfDay: endOfDay, excuseAbsence: excuseAbsence,
     syncViolations: syncViolations };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GJAttendance = api;
@@ -3360,7 +3360,9 @@
     else ctx.db.insert('Settings', { key: key, value: text, updatedAt: ctx.now, updatedBy: actor.id });
     H.audit(ctx, actor.id, 'settings.' + key, key, { before: before, after: text });
   }
-  function graceTable(ctx) {
+  /** Owner 27 Dec 2026: the app has nothing to do with the dress any more, not even by hand. The item is gone, also from a saved table. */
+  function graceTable(ctx) { return fullTable(ctx).filter(function (g) { return g.key !== 'dress' || H.dressOn; }); }
+  function fullTable(ctx) {
     try { var t = JSON.parse(setting(ctx, 'graceTable') || 'null'); return Array.isArray(t) && t.length && t.every(function (g) { return g && typeof g.key === 'string' && typeof g.item === 'string'; }) ? t : DEFAULT_GRACE; }
     catch (e) { return DEFAULT_GRACE; }
   }
@@ -4995,15 +4997,39 @@
     return { absent: absent, summary: lines };
   }
 
+  /**
+   * Owner 27 Dec 2026: "I did not know these violations were there; mail me again and again." Every violation of this and the last month
+   * that Varun has not marked as checked (Violations screen, Settings 'violationsSeenAt') goes to him by e-mail and phone at 10:00 and at 20:00,
+   * every day, until he marks it or removes it. One mail with all of them, and the GJ Points of the month below.
+   */
+  function violationMail(ctx) {
+    var hour = new Date(ctx.now + H.IST_OFFSET_MS).getUTCHours(), slot = hour >= 20 ? '20' : hour >= 10 ? '10' : '';
+    if (!slot) return 0;
+    var today = H.today(ctx), month = Cal.monthKey(today), last = Cal.monthKey(Cal.addDays(month + '-01', -1)), seen = Number(setting(ctx, 'violationsSeenAt')) || 0;
+    var names = {}, n = 0; ctx.db.rows('People').forEach(function (p) { names[p.id] = p.name; });
+    var open = ctx.db.rows('Violations').filter(function (v) {
+      var m = String(v.date).slice(0, 7);
+      return v.disputeState !== 'removed' && (m === month || m === last) && Number(v.createdAt) > seen;
+    }).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+    if (!open.length) return 0;
+    var pts = {}; ctx.db.rows('Points').forEach(function (r) { if (String(r.date).slice(0, 7) === month && r.status === 'counted') pts[r.personId] = (pts[r.personId] || 0) + (Number(r.points) || 0); });
+    var lines = open.map(function (v) { return H.niceDates([v.date]) + ' \u00b7 ' + (names[v.personId] || v.personId) + ' \u00b7 ' + H.ruleLabel(v.rule) + (v.note ? ' (' + String(v.note).slice(0, 80) + ')' : ''); });
+    var board = Object.keys(pts).sort(function (a, b) { return pts[b] - pts[a]; }).map(function (id) { return (names[id] || id) + ' ' + pts[id]; });
+    // The mail cuts a text at 500 letters: the list comes first, and says how many more there are.
+    var body = lines.slice(0, 5).join('\n  ') + (lines.length > 5 ? '\n  and ' + (lines.length - 5) + ' more' : '') + (board.length ? '\n  GJ Points this month: ' + board.join(', ') : '') + '\n  Open More > Violations: remove it, or tap "I have checked these".';
+    H.byRole(ctx, 'owner').forEach(function (o) { n += once(ctx, o.id, 'violation-mail', today + ':' + slot, open.length + (open.length === 1 ? ' violation' : ' violations') + ' to check', body) ? 1 : 0; });
+    return n;
+  }
+
   function run(ctx, job, mailer) {
     if (job === 'emails') return sendEmails(ctx, mailer);
-    if (job === 'hourly') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return { reminders: reminders(ctx), warnings: warnings(ctx) }; });
+    if (job === 'hourly') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return { reminders: reminders(ctx), warnings: warnings(ctx), violations: violationMail(ctx) }; });
     if (job === 'evening') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return eveningBefore(ctx); });
     if (job === 'endOfDay') return ctx.env.withLock(function () { if (ctx.db.reset) ctx.db.reset(); return endOfDay(ctx); });
     throw new Error('Unknown job ' + job);
   }
 
-  var api = { run: run, sendEmails: sendEmails, reminders: reminders, warnings: warnings, eveningBefore: eveningBefore, endOfDay: endOfDay };
+  var api = { violationMail: violationMail, run: run, sendEmails: sendEmails, reminders: reminders, warnings: warnings, eveningBefore: eveningBefore, endOfDay: endOfDay };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GJJobs = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
@@ -5029,7 +5055,7 @@
   var Points = (typeof require !== 'undefined') ? require('./points.js') : root.GJPoints;
 
   var MIN_CLIENT_VERSION = 1; // version gate: an old cached app must update before it can do anything
-  var SERVER_VERSION = 18;    // goes up with every server release; the phone shows it under More
+  var SERVER_VERSION = 19;    // goes up with every server release; the phone shows it under More
   var Schema = (typeof require !== 'undefined') ? require('./schema.js') : root.GJSchema;
   var Leave = (typeof require !== 'undefined') ? require('../rules/leave.js') : root.GJLeave;
 
@@ -5247,14 +5273,27 @@
     markLeaveException: function (ctx, actor, a) { return Admin.markLeaveException(ctx, actor, a.id, a.kind == null ? '' : String(a.kind), a.note); },
     restoreViolation: function (ctx, actor, a) { return Admin.restoreViolation(ctx, actor, a.id, a.note); },
     undoCheckIn: function (ctx, actor, a) { return Att.undoCheckIn(ctx, actor, a); },
+    /** Owner 27 Dec 2026: "I have checked these". The reminder mails stop for every violation written up to the newest one he was shown. */
+    violationsSeen: function (ctx, actor, a) {
+      if (actor.role !== 'owner') Core._.fail('FORBIDDEN', 'Only the owner can do this.');
+      return ctx.env.withLock(function () {
+        var upTo = Math.min(Number(a.upTo) || 0, ctx.now), had = ctx.db.rows('Settings').filter(function (x) { return x.key === 'violationsSeenAt'; })[0];
+        if (!(upTo > 0)) Core._.fail('BLOCKED', 'Nothing to mark.');
+        if (had) { if (upTo > (Number(had.value) || 0)) ctx.db.update('Settings', 'violationsSeenAt', { value: String(upTo), updatedAt: ctx.now, updatedBy: actor.id }); }
+        else ctx.db.insert('Settings', { key: 'violationsSeenAt', value: String(upTo), updatedAt: ctx.now, updatedBy: actor.id });
+        Core._.audit(ctx, actor.id, 'violations.seen', '', { upTo: upTo });
+        return { seen: true };
+      });
+    },
     /** Owner: every violation of a month, active and removed, to remove or put back. */
     violations: function (ctx, actor, a) {
       if (actor.role !== 'owner') Core._.fail('FORBIDDEN', 'Only the owner can see this.');
       var month = a && /^\d{4}-\d{2}$/.test(a.month) ? a.month : Core._.today(ctx).slice(0, 7), names = {};
       ctx.db.rows('People').forEach(function (p) { names[p.id] = p.name; });
+      var seen = Number(Core._.settingValue(ctx, 'violationsSeenAt')) || 0;
       return ctx.db.rows('Violations').filter(function (v) { return String(v.date).slice(0, 7) === month; })
         .sort(function (x, y) { return x.date < y.date ? 1 : x.date > y.date ? -1 : 0; })
-        .map(function (v) { return { id: v.id, name: names[v.personId] || v.personId, date: v.date, rule: v.rule, note: v.note || '', removed: v.disputeState === 'removed', state: v.disputeState || '' }; });
+        .map(function (v) { return { id: v.id, name: names[v.personId] || v.personId, date: v.date, rule: v.rule, note: v.note || '', removed: v.disputeState === 'removed', state: v.disputeState || '', at: v.createdAt, unseen: v.disputeState !== 'removed' && Number(v.createdAt) > seen }; });
     },
     disputes: function (ctx, actor) {
       if (actor.role !== 'owner') throw err('FORBIDDEN', 'Only the owner.');

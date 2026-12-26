@@ -451,7 +451,7 @@
       if (seq !== state.seq) return;
       state.auto = wasAuto ? state.gen + 1 : 0;
       var t = r[0], notes = r[1].slice(-5).reverse(), ap = r[2];
-      if (ap) { state.badge = ap.leaves.length + ap.outings.length + ap.devices.length + ap.absences.length + ap.shorts.length + (ap.dress || []).length; drawTabs(); }
+      if (ap) { state.badge = ap.leaves.length + ap.outings.length + ap.devices.length + ap.absences.length + ap.shorts.length; drawTabs(); }
       var cards = [h('div', { class: 'hello' }, [h('div', {}, [h('h1', {}, 'Hello, ' + state.me.name), h('p', { class: 'sub' }, niceDate(t.date) + ' · Duty ' + dutyOf(t).start + '–' + dutyOf(t).end)]), avatar(state.me.name, 'lg')])];
       var tracked = state.me.role === 'staff';
       if (!tracked && window.GJBoard) cards.push(window.GJBoard());
@@ -1034,7 +1034,7 @@
     run(api('approvals')).then(function (a) {
       if (seq !== state.seq) return;
       state.auto = wasAuto ? state.gen + 1 : 0;
-      state.badge = a.leaves.length + a.outings.length + a.devices.length + a.absences.length + a.shorts.length + (a.dress || []).length; drawTabs();
+      state.badge = a.leaves.length + a.outings.length + a.devices.length + a.absences.length + a.shorts.length; drawTabs();
       var cards = [h('h1', {}, 'Approvals'), h('p', { class: 'sub' }, state.badge ? state.badge + ' waiting for a decision' : 'Nothing is waiting.')];
       if (!state.badge && !(a.outNow || []).length) cards.push(h('div', { class: 'card' }, h('div', { class: 'empty' }, [I('ok', 34), h('b', {}, 'All clear'), h('div', {}, 'New requests appear here and on the badge below.')])));
       function decide(label, okFn, noFn) {
@@ -1089,13 +1089,6 @@
         cards.push(h('div', { class: 'card' }, [head(o.name, 'Is out right now', h('span', { class: 'chip amber' }, 'Since ' + timeOf(o.approvedAt))),
           h('div', { class: 'req-main' }, [h('strong', {}, o.reason), ' · about ' + o.expectedMinutes + ' min']), h('label', {}, 'If the person forgot to tap I’m back: time they returned'), at,
           h('div', { class: 'btns' }, button('Close this outing', '', function () { return run(api('confirmBack', { id: o.id, correctedTime: at.value }), 'Closed.').then(redraw(VIEWS.approve)); }))]));
-      });
-      (a.dress || []).forEach(function (d) {
-        cards.push(h('div', { class: 'card' }, [head(d.name, 'Dress check', h('span', { class: 'chip amber' }, 'Possible issue')),
-          h('div', { class: 'req-main' }, niceDate(d.date) + ': ' + d.issues.join(', ') + (d.belt === 'issue' ? ' (hint: belt not seen)' : '')), h('p', { class: 'muted' }, 'The app only flags. Look at the photo and decide.'),
-          window.GJPhoto ? window.GJPhoto(d.photoId) : null,
-          h('div', { class: 'btns' }, [button('Confirm', 'danger', function () { var next = redraw(VIEWS.approve); return run(api('decideDress', { id: d.id, confirm: true })).then(function (r) { toast(r.result === 'violation' ? 'Violation recorded.' : 'Noted, within grace.'); next(); }); }),
-            button('Dismiss', 'good', function () { return run(api('decideDress', { id: d.id, confirm: false }), 'Dismissed.').then(redraw(VIEWS.approve)); })])]));
       });
       a.absences.forEach(function (r) {
         var why = h('input', { placeholder: 'Reason (required to excuse or take back)', maxlength: 120 });

@@ -646,3 +646,8 @@ LIVE 00:18 with the one-off editor function `ownerTaskCallDesk27DecKeepReports` 
 
 ## 27 Dec 2026 00:21 IST — owner: Anita (Aunty)
 One-off editor function `ownerTaskAnita27Dec` (877c0c2): 21 Dec violation removed (she had told him); her hours are 10:00-17:30 (he had set that himself, from 27 Dec) and now also for 25 and 26 Dec (10:00-19:00 was a mistake), so the 85 minutes and the violation of 26 Dec are gone.
+
+## 27 Dec 2026 (owner, 00:27)
+- November violations he did not count are removed by `ownerTaskNovember27Dec` (Harsh, Vikas, Pooja 22 Nov; Manish 25 Nov dress; Harsh 28 Nov; Raunak 30 Nov dress). Kept: Raunak 23 Nov; Neha, Manish, Bhawna 29 Nov.
+- Dress is out of the app: not in the incident list (also not from a saved table), no tick in People, no card in Approvals. The dormant code runs only with the test switch `_setDressCheck`.
+- `violationMail` (hourly job): every unchecked violation of this and last month goes to Varun by e-mail and phone at 10:00 and 20:00 daily until he taps "I have checked these" (More > Violations; Settings `violationsSeenAt`) or removes it. SERVER_VERSION 19. Full suite 601/601.

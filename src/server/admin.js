@@ -37,7 +37,9 @@
     else ctx.db.insert('Settings', { key: key, value: text, updatedAt: ctx.now, updatedBy: actor.id });
     H.audit(ctx, actor.id, 'settings.' + key, key, { before: before, after: text });
   }
-  function graceTable(ctx) {
+  /** Owner 27 Dec 2026: the app has nothing to do with the dress any more, not even by hand. The item is gone, also from a saved table. */
+  function graceTable(ctx) { return fullTable(ctx).filter(function (g) { return g.key !== 'dress' || H.dressOn; }); }
+  function fullTable(ctx) {
     try { var t = JSON.parse(setting(ctx, 'graceTable') || 'null'); return Array.isArray(t) && t.length && t.every(function (g) { return g && typeof g.key === 'string' && typeof g.item === 'string'; }) ? t : DEFAULT_GRACE; }
     catch (e) { return DEFAULT_GRACE; }
   }

@@ -18,7 +18,7 @@
   var Points = (typeof require !== 'undefined') ? require('./points.js') : root.GJPoints;
 
   var MIN_CLIENT_VERSION = 1; // version gate: an old cached app must update before it can do anything
-  var SERVER_VERSION = 18;    // goes up with every server release; the phone shows it under More
+  var SERVER_VERSION = 19;    // goes up with every server release; the phone shows it under More
   var Schema = (typeof require !== 'undefined') ? require('./schema.js') : root.GJSchema;
   var Leave = (typeof require !== 'undefined') ? require('../rules/leave.js') : root.GJLeave;
 
@@ -236,14 +236,27 @@
     markLeaveException: function (ctx, actor, a) { return Admin.markLeaveException(ctx, actor, a.id, a.kind == null ? '' : String(a.kind), a.note); },
     restoreViolation: function (ctx, actor, a) { return Admin.restoreViolation(ctx, actor, a.id, a.note); },
     undoCheckIn: function (ctx, actor, a) { return Att.undoCheckIn(ctx, actor, a); },
+    /** Owner 27 Dec 2026: "I have checked these". The reminder mails stop for every violation written up to the newest one he was shown. */
+    violationsSeen: function (ctx, actor, a) {
+      if (actor.role !== 'owner') Core._.fail('FORBIDDEN', 'Only the owner can do this.');
+      return ctx.env.withLock(function () {
+        var upTo = Math.min(Number(a.upTo) || 0, ctx.now), had = ctx.db.rows('Settings').filter(function (x) { return x.key === 'violationsSeenAt'; })[0];
+        if (!(upTo > 0)) Core._.fail('BLOCKED', 'Nothing to mark.');
+        if (had) { if (upTo > (Number(had.value) || 0)) ctx.db.update('Settings', 'violationsSeenAt', { value: String(upTo), updatedAt: ctx.now, updatedBy: actor.id }); }
+        else ctx.db.insert('Settings', { key: 'violationsSeenAt', value: String(upTo), updatedAt: ctx.now, updatedBy: actor.id });
+        Core._.audit(ctx, actor.id, 'violations.seen', '', { upTo: upTo });
+        return { seen: true };
+      });
+    },
     /** Owner: every violation of a month, active and removed, to remove or put back. */
     violations: function (ctx, actor, a) {
       if (actor.role !== 'owner') Core._.fail('FORBIDDEN', 'Only the owner can see this.');
       var month = a && /^\d{4}-\d{2}$/.test(a.month) ? a.month : Core._.today(ctx).slice(0, 7), names = {};
       ctx.db.rows('People').forEach(function (p) { names[p.id] = p.name; });
+      var seen = Number(Core._.settingValue(ctx, 'violationsSeenAt')) || 0;
       return ctx.db.rows('Violations').filter(function (v) { return String(v.date).slice(0, 7) === month; })
         .sort(function (x, y) { return x.date < y.date ? 1 : x.date > y.date ? -1 : 0; })
-        .map(function (v) { return { id: v.id, name: names[v.personId] || v.personId, date: v.date, rule: v.rule, note: v.note || '', removed: v.disputeState === 'removed', state: v.disputeState || '' }; });
+        .map(function (v) { return { id: v.id, name: names[v.personId] || v.personId, date: v.date, rule: v.rule, note: v.note || '', removed: v.disputeState === 'removed', state: v.disputeState || '', at: v.createdAt, unseen: v.disputeState !== 'removed' && Number(v.createdAt) > seen }; });
     },
     disputes: function (ctx, actor) {
       if (actor.role !== 'owner') throw err('FORBIDDEN', 'Only the owner.');

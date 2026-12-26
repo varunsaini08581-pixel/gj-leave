@@ -193,7 +193,7 @@ test('H3a after the month is locked, old data of that month is not changed in pl
     ['manualCheckOut', 'aakash', { personId: 'neha', date: '2026-10-13', time: '15:00', reason: 'forgot' }],
     ['cancelLeave', 'aakash', { id: approvedId, reason: 'entered by mistake' }],
     ['decideLeave', 'aakash', { id: pendingId, approve: false, reason: 'too late' }],
-    ['recordIncident', 'aakash', { personId: 'neha', item: 'dress', date: '2026-10-14', note: 'no belt' }],
+    ['recordIncident', 'aakash', { personId: 'neha', item: 'phone', date: '2026-10-14', note: 'reels' }],
     ['overrideLeave', 'varun', { forPersonId: 'neha', kind: 'full', dates: ['2026-10-22'], overrideReason: 'ok', reasonText: 'r' }],
     ['setSetting', 'varun', { key: 'closedDays', value: ['2026-10-12'] }],
   ];

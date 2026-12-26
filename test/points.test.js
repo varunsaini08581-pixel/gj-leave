@@ -376,3 +376,16 @@ test('the nightly job (24 Dec 2026): reads the day before once more from 25 Dec 
   n = night('2027-01-01T23:05', { props: { 'learn.done': '2026-12-31' } });
   assert.deepEqual(n.sync, ['2026-12-31 learn:0 calls:1 from:2026-12-31', '2027-01-01 learn:1 calls:1 from:2027-01-01']);
 });
+
+test('Violations screen: "I have checked these" (owner only) marks them; the next one is new again (27 Dec 2026)', () => {
+  const w = world('2026-12-01'), D = '2026-12-22';
+  for (let i = 0; i < 3; i++) w.ok(rec(w, 'aakash', 'neha', 'delivery-charge', D, 'bill ' + i));
+  const list = () => w.ok(w.call(D, '19:00', 'violations', 'varun', { month: '2026-12' })).filter(v => v.name === 'Neha' && !v.removed);
+  const one = list(); assert.equal(one.length, 1); assert.equal(one[0].unseen, true);
+  assert.equal(w.call(D, '19:01', 'violationsSeen', 'aakash', { upTo: one[0].at }).code, 'FORBIDDEN');
+  assert.equal(w.call(D, '19:01', 'violationsSeen', 'varun', { upTo: 'x' }).code, 'BLOCKED');
+  w.ok(w.call(D, '19:01', 'violationsSeen', 'varun', { upTo: one[0].at }));
+  assert.equal(list()[0].unseen, false);
+  for (let i = 0; i < 3; i++) w.ok(w.call('2026-12-23', '18:00', 'recordPoint', 'aakash', { personId: 'neha', item: 'delivery-charge', date: '2026-12-23', note: 'x' + i }));
+  assert.deepEqual(list().map(v => v.unseen).sort(), [false, true]);
+});

@@ -444,6 +444,30 @@ function ownerTaskAnita27Dec() {
   try { GJPush.flush(gjCtx_()); } catch (e) { console.warn('GJ Leave push: ' + (e && e.message)); }
 }
 
+/**
+ * Run ONCE from the editor (owner, chat of 27 Dec 2026, 00:27): the November violations he did not count are removed
+ * (22 Nov Harsh, Vikas, Pooja; 25 Nov Manish dress; 28 Nov Harsh; 30 Nov Raunak dress). Kept: 23 Nov Raunak, 29 Nov Neha, Manish, Bhawna.
+ * What is left was shown to him in the chat, so the new reminder mails start with the next violation.
+ */
+function ownerTaskNovember27Dec() {
+  var props = PropertiesService.getScriptProperties(), KEY = 'task.2026-12-27.november';
+  if (props.getProperty(KEY)) { Logger.log('Already done.'); return; }
+  var IDS = ['d5e992a0d119415bb3e4d6c1dc654520', '4a6a6b8641db45fcadf3f82b03ef09e2', 'eea77a75e77f48daafbfa6f42c2c1587', 'a14b31141c7f436e90e12be4e91fb4a9', '96e81faee3524322a31f72b0bfdd78af', '72e0ef278f6d460b8f0cb8f58fa1f4d1'];
+  var ctx = gjCtx_();
+  ctx.env.withLock(function () {
+    if (ctx.db.reset) ctx.db.reset();
+    var owner = ctx.db.rows('People').filter(function (p) { return p.role === 'owner' && p.active !== false; })[0];
+    var actor = { id: owner.id, name: owner.name, role: 'owner', deviceId: '' };
+    var live = ctx.db.rows('Violations').filter(function (v) { return IDS.indexOf(v.id) !== -1 && v.disputeState !== 'removed' && String(v.date).slice(0, 7) === '2026-11'; });
+    if (live.length !== IDS.length) throw new Error('Expected ' + IDS.length + ', found ' + live.length + '. Nothing changed.');
+    live.forEach(function (v) { GJAdmin.removeViolation(ctx, actor, v.id, 'Not counted for November'); });
+    if (!ctx.db.rows('Settings').some(function (s) { return s.key === 'violationsSeenAt'; })) ctx.db.insert('Settings', { key: 'violationsSeenAt', value: String(ctx.now), updatedAt: ctx.now, updatedBy: owner.id });
+  });
+  ctx.db.flush();
+  props.setProperty(KEY, String(Date.now()));
+  Logger.log('Violations now: ' + JSON.stringify(gjCtx_().db.rows('Violations').filter(function (v) { return v.disputeState !== 'removed' && v.date >= '2026-11-21'; }).map(function (v) { return [v.personId, v.date, v.rule]; })));
+}
+
 /** Read-only check from the editor: what GJ CallDesk's calldesk_day_counts gives for a day (default today, IST). Changes nothing. */
 function calldeskPeek(day) {
   day = typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
