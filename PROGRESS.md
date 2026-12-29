@@ -651,3 +651,7 @@ One-off editor function `ownerTaskAnita27Dec` (877c0c2): 21 Dec violation remove
 - November violations he did not count are removed by `ownerTaskNovember27Dec` (Harsh, Vikas, Pooja 22 Nov; Manish 25 Nov dress; Harsh 28 Nov; Raunak 30 Nov dress). Kept: Raunak 23 Nov; Neha, Manish, Bhawna 29 Nov.
 - Dress is out of the app: not in the incident list (also not from a saved table), no tick in People, no card in Approvals. The dormant code runs only with the test switch `_setDressCheck`.
 - `violationMail` (hourly job): every unchecked violation of this and last month goes to Varun by e-mail and phone at 10:00 and 20:00 daily until he taps "I have checked these" (More > Violations; Settings `violationsSeenAt`) or removes it. SERVER_VERSION 19. Full suite 601/601.
+
+## 29 Dec 2026 11:06 IST — owner: no "daily report" point on a delivery day
+points.fromSync: a missing CallDesk daily report is not counted on a day with a delivery trip in the app (DeliveryDays, not a laptop-buying trip, not cancelled). Every other CallDesk mistake stays. Runs in the nightly job, so only the editor code must be saved. Harsh: 26 Dec was already removed by the owner; 24 and 28 Dec had no delivery in the app and stay.
+Open question to him: CallDesk points on a day off / approved leave (Ashu 27 Dec weekly off, Pooja 28 Dec leave) - remove and stop them?

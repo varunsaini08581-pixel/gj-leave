@@ -389,3 +389,13 @@ test('Violations screen: "I have checked these" (owner only) marks them; the nex
   for (let i = 0; i < 3; i++) w.ok(w.call('2026-12-23', '18:00', 'recordPoint', 'aakash', { personId: 'neha', item: 'delivery-charge', date: '2026-12-23', note: 'x' + i }));
   assert.deepEqual(list().map(v => v.unseen).sort(), [false, true]);
 });
+
+test('29 Dec 2026: on a delivery day a missing daily report is not counted; other mistakes, other days and a buying trip are', () => {
+  const w = world('2026-12-01'), D = '2026-12-22', calls = [{ name: 'Harsh', role: 'telecaller', counts: { daily_report_missing: 1, missed_pct: 1 } }];
+  const go = (id, date, status, kind) => { const c = w.ctx(date, '09:00'); c.db.insert('DeliveryDays', { id, personId: 'harsh', date, state: 'Haryana', place: 'Hansi', status, kind, startedAt: c.now, updatedAt: c.now }); if (c.db.flush) c.db.flush(); };
+  go('a', D, 'On', 'delivery'); go('b', '2026-12-24', 'On', 'stock'); go('c', '2026-12-25', 'Cancelled', 'delivery'); go('d', '2026-12-26', 'On', '');
+  [D, '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26'].forEach(d => { w.sync(d, '23:05', d, [], calls); w.sync(d, '23:20', d, [], calls); });
+  const of = item => w.sheet('Points').filter(r => r.personId === 'harsh' && r.item === item && r.status === 'counted').map(r => r.date);
+  assert.deepEqual(of('calldesk-report'), ['2026-12-23', '2026-12-24', '2026-12-25']);
+  assert.equal(of('calldesk-missed').length, 5);
+});

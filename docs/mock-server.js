@@ -4737,7 +4737,10 @@
       var n = c.counts || {}, get = function (k) { return Number(n[k]) || 0; };
       var list = [];
       if (get('hard_fail') > 0) list.push(['calldesk-wrong-info', get('hard_fail') + ' time(s)']); // CallDesk sends it only once the owner / manager confirmed it, on the confirm date
-      if (get('daily_report_missing') > 0) list.push(['calldesk-report', 'no daily report']);
+      // Owner 29 Dec 2026: on a delivery day the daily report cannot be sent in time, so a missing one is not counted. Only the
+      // report, only a delivery (not a laptop-buying trip); every other CallDesk mistake of that day stays as it is.
+      var onDelivery = ctx.db.rows('DeliveryDays').some(function (d) { return d.personId === p.id && d.date === day && d.status !== 'Cancelled' && d.kind !== 'stock'; });
+      if (get('daily_report_missing') > 0 && !onDelivery) list.push(['calldesk-report', 'no daily report']);
       if (get('missed_pct') > 0) list.push(['calldesk-missed', 'missed calls above 10%']);
       if (get('card_missing') > 3) list.push(['calldesk-cards', get('card_missing') + ' call cards late']);
       if (get('callback_late') + get('promised_callback_late') > 3) list.push(['calldesk-callbacks', (get('callback_late') + get('promised_callback_late')) + ' callbacks late']);
