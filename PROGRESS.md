@@ -655,3 +655,6 @@ One-off editor function `ownerTaskAnita27Dec` (877c0c2): 21 Dec violation remove
 ## 29 Dec 2026 11:06 IST — owner: no "daily report" point on a delivery day
 points.fromSync: a missing CallDesk daily report is not counted on a day with a delivery trip in the app (DeliveryDays, not a laptop-buying trip, not cancelled). Every other CallDesk mistake stays. Runs in the nightly job, so only the editor code must be saved. Harsh: 26 Dec was already removed by the owner; 24 and 28 Dec had no delivery in the app and stay.
 Open question to him: CallDesk points on a day off / approved leave (Ashu 27 Dec weekly off, Pooja 28 Dec leave) - remove and stop them?
+
+## 30 Dec 2026 08:22 IST — owner: CallDesk points PAUSED, only "daily report" counts, until he says "resume"
+points.fromSync keeps only calldesk-report. To resume: add the Settings row `calldeskPointsFrom` = first day that counts again (YYYY-MM-DD). Also: no report point on a day without duty (weekly off, closed day, approved full leave) unless the person checked in. One-off `ownerTaskCallDesk30Dec` takes back all other CallDesk points and the two report points of off days (Ashu 27 Dec, Pooja 29 Dec). The nightly job runs the saved editor code: no deploy needed.

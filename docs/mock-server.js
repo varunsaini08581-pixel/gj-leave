@@ -4711,6 +4711,13 @@
    * so running the same day again adds nothing.
    */
   var BACKLOG_DAY = '2026-12-24', CALLDESK_CAP = 3;
+  /** No duty that day: weekly off, a closed shop day or an approved full-day leave, and the person did not check in (30 Dec 2026). */
+  function dayOff(ctx, person, day) {
+    if (ctx.db.rows('Punches').some(function (x) { return x.personId === person.id && x.date === day && x.kind === 'in'; })) return false;
+    return Cal.isRosterOff(person, day) || !!H.closedSet(ctx)[day] || ctx.db.rows('LeaveRequests').some(function (r) {
+      return r.personId === person.id && r.kind === 'full' && (r.status === 'Approved' || r.status === 'Recorded') && (r.dates || []).indexOf(day) !== -1;
+    });
+  }
   function fromSync(ctx, day, learn, calls) {
     var people = ctx.db.rows('People').filter(function (p) { return p.active !== false; }), byPhone = {}, byName = {}, out = { learn: 0, calldesk: 0, unmatched: [] };
     // A locked month is never changed (24 Dec 2026). It can come up when the last day of a month is read again on the 1st, or a
@@ -4729,6 +4736,9 @@
         out.learn++;
       }
     });
+    // Owner 30 Dec 2026: CallDesk points are PAUSED until he says "resume". Only the missing daily report is counted.
+    // To resume: Settings row 'calldeskPointsFrom' = the first day that counts again (YYYY-MM-DD); days before it stay report-only.
+    var from = String(H.settingValue(ctx, 'calldeskPointsFrom') || ''), allRules = Cal.isDate(from) && day >= from;
     (calls || []).forEach(function (c) {
       var p = byName[String(c.name || '').trim().toLowerCase()];
       // (24 Dec 2026: a CallDesk login of Aakash or Varun is their own, never "a shared login" - whatever role CallDesk gives it.)
@@ -4740,7 +4750,7 @@
       // Owner 29 Dec 2026: on a delivery day the daily report cannot be sent in time, so a missing one is not counted. Only the
       // report, only a delivery (not a laptop-buying trip); every other CallDesk mistake of that day stays as it is.
       var onDelivery = ctx.db.rows('DeliveryDays').some(function (d) { return d.personId === p.id && d.date === day && d.status !== 'Cancelled' && d.kind !== 'stock'; });
-      if (get('daily_report_missing') > 0 && !onDelivery) list.push(['calldesk-report', 'no daily report']);
+      if (get('daily_report_missing') > 0 && !onDelivery && !dayOff(ctx, p, day)) list.push(['calldesk-report', 'no daily report']);
       if (get('missed_pct') > 0) list.push(['calldesk-missed', 'missed calls above 10%']);
       if (get('card_missing') > 3) list.push(['calldesk-cards', get('card_missing') + ' call cards late']);
       if (get('callback_late') + get('promised_callback_late') > 3) list.push(['calldesk-callbacks', (get('callback_late') + get('promised_callback_late')) + ' callbacks late']);
@@ -4751,6 +4761,7 @@
       // Owner 24 Dec 2026: low_score comes only when Varun / Aakash pressed "Count as violation" in CallDesk: each one is 1 point.
       for (var ls = 1; ls <= get('low_score'); ls++) list.push(['calldesk-low-score', 'low AI score call ' + ls + ' of ' + get('low_score') + ', counted by Varun / Aakash', ':' + ls]);
       if (get('idle_gap') > 0) list.push(['calldesk-idle', get('idle_gap') + ' long gap(s) with no work']);
+      if (!allRules) list = list.filter(function (x) { return x[0] === 'calldesk-report'; });
       // Bug fix (24 Dec 2026): a day can be read more than once (the night itself, and once more the next night). The limit of 3
       // is for the day as a whole, so what the day already has is counted FIRST. Before, the points were added up in list order:
       // a late "wrong information" (2 points, first in the list) came on top of 3 points already there = 5 in a day.

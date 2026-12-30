@@ -37,6 +37,7 @@ function world(startDate) {
   const env = { sha256: s => crypto.createHash('sha256').update(s).digest('hex'), randomId: () => 'id' + (++seq) + '_' + ('00000' + seq).slice(-6),
     withLock: fn => fn(), photos: {}, savePhoto(name, data) { const id = 'photo_' + name; this.photos[id] = data; return id; }, readPhoto(id) { return this.photos[id]; } };
   const db0 = Store.open(g); const who = {};
+  db0.insert('Settings', { key: 'calldeskPointsFrom', value: '2026-12-01' }); // these tests check the full CallDesk rules (paused by the owner on 30 Dec 2026)
   ROSTER.forEach(([name, group, role, dutyStart, dutyEnd, sundayOff]) => {
     const id = name.toLowerCase();
     db0.insert('People', { id, name, phone: 'M-' + name.toLowerCase(), group, role, dutyStart, dutyEnd, sundayOff, noApproval: name === 'Muskan', noClash: name === 'Muskan' || name === 'Anita', noQuota: name === 'Muskan', dressExempt: name === 'Anita', active: true, pinTries: 0 });
@@ -398,4 +399,22 @@ test('29 Dec 2026: on a delivery day a missing daily report is not counted; othe
   const of = item => w.sheet('Points').filter(r => r.personId === 'harsh' && r.item === item && r.status === 'counted').map(r => r.date);
   assert.deepEqual(of('calldesk-report'), ['2026-12-23', '2026-12-24', '2026-12-25']);
   assert.equal(of('calldesk-missed').length, 5);
+});
+
+test('30 Dec 2026: CallDesk points are paused: only the missing daily report counts, until the resume date; none on a day without duty', () => {
+  const w = world('2026-12-01'), all = n => [{ name: n, role: 'telecaller', counts: { daily_report_missing: 1, missed_pct: 1, card_missing: 9, idle_gap: 1, hard_fail: 1, low_score: 2 } }];
+  const db = w.ctx('2026-12-21', '09:00').db; db.update('Settings', 'calldeskPointsFrom', { value: '' }); if (db.flush) db.flush();
+  const got = d => w.sheet('Points').filter(r => r.date === d && r.status !== 'removed').map(r => r.personId + ':' + r.item).sort();
+  w.sync('2026-12-22', '23:05', '2026-12-22', [], all('Harsh')); assert.deepEqual(got('2026-12-22'), ['harsh:calldesk-report']);
+  // approved full-day leave / weekly off, no check-in: not even the report. Checked in on the day off: the report counts.
+  const c = w.ctx('2026-12-22', '09:00');
+  c.db.insert('LeaveRequests', { id: 'lv', personId: 'pooja', kind: 'full', dates: ['2026-12-23'], status: 'Approved' }); if (c.db.flush) c.db.flush();
+  w.sync('2026-12-23', '23:05', '2026-12-23', [], all('Pooja').concat(all('Harsh'))); assert.deepEqual(got('2026-12-23'), ['harsh:calldesk-report']);
+  const off = '2026-12-27'; // 4th Sunday: Neha and Manish are off, Harsh is not
+  w.ok(w.call(off, '10:30', 'checkIn', 'manish', PIC));
+  w.sync(off, '23:05', off, [], all('Neha').concat(all('Manish'), all('Harsh'))); assert.deepEqual(got(off), ['harsh:calldesk-report', 'manish:calldesk-report']);
+  // resume from 29 Dec: the 28th, read once more on the 29th, stays report-only
+  const r = w.ctx('2026-12-29', '09:00').db; r.update('Settings', 'calldeskPointsFrom', { value: '2026-12-29' }); if (r.flush) r.flush();
+  w.sync('2026-12-29', '23:05', '2026-12-28', [], all('Harsh')); w.sync('2026-12-29', '23:05', '2026-12-29', [], all('Harsh'));
+  assert.deepEqual(got('2026-12-28'), ['harsh:calldesk-report']); assert.ok(got('2026-12-29').length > 1);
 });

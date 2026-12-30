@@ -468,6 +468,30 @@ function ownerTaskNovember27Dec() {
   Logger.log('Violations now: ' + JSON.stringify(gjCtx_().db.rows('Violations').filter(function (v) { return v.disputeState !== 'removed' && v.date >= '2026-11-21'; }).map(function (v) { return [v.personId, v.date, v.rule]; })));
 }
 
+/**
+ * Run ONCE from the editor (owner, 30 Dec 2026, 08:22): every CallDesk point except "daily report" is taken back, and the two
+ * daily-report points of a day without duty (Ashu 27 Dec weekly off, Pooja 29 Dec approved leave). New ones are paused in fromSync.
+ */
+function ownerTaskCallDesk30Dec() {
+  var props = PropertiesService.getScriptProperties(), KEY = 'task.2026-12-30.calldesk';
+  if (props.getProperty(KEY)) { Logger.log('Already done.'); return; }
+  var ctx = gjCtx_(), n = 0, OFF = { 'ashu-7c2e|2026-12-27': 1, 'pooja|2026-12-29': 1 };
+  ctx.env.withLock(function () {
+    if (ctx.db.reset) ctx.db.reset();
+    var owner = ctx.db.rows('People').filter(function (p) { return p.role === 'owner' && p.active !== false; })[0];
+    var ids = ctx.db.rows('Points').filter(function (r) { return r.source === 'calldesk' && r.status !== 'removed' && (r.item !== 'calldesk-report' || OFF[r.personId + '|' + r.date]); })
+      .map(function (r) { return [r.id, r.item === 'calldesk-report' ? 'Not on duty that day' : 'CallDesk points are paused (Varun, 30 Dec 2026)']; });
+    ids.forEach(function (x) { GJPoints.remove(ctx, { id: owner.id, name: owner.name, role: 'owner', deviceId: '' }, x[0], x[1]); n++; });
+  });
+  ctx.db.flush();
+  props.setProperty(KEY, String(Date.now()));
+  var db = gjCtx_().db, tot = {};
+  db.rows('Points').forEach(function (r) { if (r.status === 'counted' && String(r.date).slice(0, 7) === '2026-12') tot[r.personId] = (tot[r.personId] || 0) + Number(r.points); });
+  Logger.log('Taken back: ' + n + '. Points now: ' + JSON.stringify(tot) + '. CallDesk left: ' + JSON.stringify(db.rows('Points').filter(function (r) { return r.source === 'calldesk' && r.status !== 'removed'; }).map(function (r) { return [r.personId, r.date, r.item]; })));
+  Logger.log('Violations now: ' + JSON.stringify(db.rows('Violations').filter(function (v) { return v.disputeState !== 'removed' && v.date >= '2026-12-01'; }).map(function (v) { return [v.personId, v.date, v.rule]; })));
+  try { GJPush.flush(gjCtx_()); } catch (e) { console.warn('GJ Leave push: ' + (e && e.message)); }
+}
+
 /** Read-only check from the editor: what GJ CallDesk's calldesk_day_counts gives for a day (default today, IST). Changes nothing. */
 function calldeskPeek(day) {
   day = typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
